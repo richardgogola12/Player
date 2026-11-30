@@ -62,6 +62,26 @@ page_head('Prehrávač', 'app-page');
         </ul>
       </div>
     </header>
+    <section class="now-dock" id="now-dock" aria-label="Práve hrá">
+      <div class="dock-vis">
+        <canvas class="dock-an vis-an" data-vis="spec" data-action="go-visualizer" title="Analyzátor – kliknite pre ďalšie nastavenia"></canvas>
+        <canvas class="dock-vu vis-vu" data-vis="vu" data-orient="v" title="VU meter (ľavý a pravý kanál)"></canvas>
+        <div class="dock-idle"><i class="bi bi-soundwave"></i> Spustite skladbu</div>
+        <div class="dock-tools">
+          <button class="btn btn-icon btn-sm" data-action="dock-size" title="Zmeniť výšku vizualizácie"><i class="bi bi-arrows-vertical"></i></button>
+          <button class="btn btn-icon btn-sm" data-action="dock-hide" title="Skryť vizualizáciu (zapnete v Nastaveniach)"><i class="bi bi-x-lg"></i></button>
+        </div>
+      </div>
+      <div class="dock-note" id="dock-note" hidden>
+        <div class="dock-note-head">
+          <i class="bi bi-journal-richtext"></i>
+          <div class="flex-grow-1 text-truncate"><b>Poznámky</b> <span class="text-body-secondary" id="dock-note-title"></span></div>
+          <button class="btn btn-sm btn-pill btn-outline-secondary" data-action="np-notes"><i class="bi bi-pencil"></i><span class="d-none d-sm-inline"> Upraviť</span></button>
+          <button class="btn btn-icon btn-sm" data-action="dock-note-collapse" title="Zbaliť / rozbaliť"><i class="bi bi-chevron-up"></i></button>
+        </div>
+        <div class="note-view dock-note-body" id="dock-note-body"></div>
+      </div>
+    </section>
     <main id="view" class="view" tabindex="-1">
       <div class="text-center py-5 text-body-secondary"><div class="spinner-border"></div></div>
     </main>
@@ -94,7 +114,7 @@ page_head('Prehrávač', 'app-page');
     </div>
   </div>
   <div class="pb-right d-none d-md-flex">
-    <canvas class="pb-vu vis-vu" data-vis="vu" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
+    <canvas class="pb-vu vis-vu" data-vis="vu" data-orient="v" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -131,7 +151,7 @@ page_head('Prehrávač', 'app-page');
         </ul>
       </div>
     </div>
-    <div class="np-cover-wrap"><img class="np-cover" id="np-cover" src="<?= e(base_path()) ?>assets/icons/cover-default.svg" alt=""></div>
+    <div class="np-cover-wrap"><img class="np-cover" id="np-cover" src="<?= e(base_path()) ?>assets/icons/cover-default.svg" alt=""><div class="np-note note-view" id="np-note-body"></div></div>
     <canvas class="np-analyzer vis-an" data-vis="spec" data-action="go-visualizer"></canvas>
     <canvas class="np-vu vis-vu" data-vis="vu"></canvas>
     <div class="np-info">
@@ -139,6 +159,7 @@ page_head('Prehrávač', 'app-page');
         <div class="np-title text-truncate" id="np-title">Nič nehrá</div>
         <div class="np-artist text-truncate" id="np-artist"></div>
       </div>
+      <button class="btn btn-icon fs-4" data-action="np-note-toggle" id="np-note-btn" title="Poznámky / obal" hidden><i class="bi bi-journal-richtext"></i></button>
       <button class="btn btn-icon fs-4" data-action="fav-current" id="np-fav" aria-label="Obľúbené"><i class="bi bi-heart"></i></button>
     </div>
     <div class="np-seek">

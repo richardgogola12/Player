@@ -147,12 +147,14 @@
     const s = vuState(c);
     g.clearRect(0, 0, w, h);
     const fg = cssVar('--bs-secondary-color', '#888');
-    if (style === 'needle') return drawNeedles(g, w, h, dpr, s, scheme, fg);
+    const vertical = (c.dataset.orient === 'v' && style !== 'needle') || h > w * 1.15;
+    if (style === 'needle') return drawNeedles(g, w, h, dpr, s, scheme, fg, vertical);
+    if (vertical) return drawVuVertical(g, w, h, dpr, s, style, scheme, fg);
     const label = w > 160 * dpr;
     const lx = label ? 14 * dpr : 0;
     const gap = Math.max(2, 3 * dpr), rowH = (h - gap) / 2;
     const segW = 5 * dpr, segGap = 2 * dpr;
-    [[s.l, s.pl, 'L'], [s.r, s.pr, 'R']].forEach(([v, p, name], k) => {
+    [[s.l, s.pl, 'L'], [s.r, s.pr, 'P']].forEach(([v, p, name], k) => {
       const y = k * (rowH + gap), W = w - lx;
       if (label) { g.fillStyle = fg; g.font = `${Math.round(Math.min(rowH, 11 * dpr))}px system-ui, sans-serif`; g.textBaseline = 'middle'; g.fillText(name, 0, y + rowH / 2); }
       g.fillStyle = 'rgba(127,127,127,.18)';
@@ -174,10 +176,55 @@
     });
   }
 
-  function drawNeedles(g, w, h, dpr, s, scheme, fg) {
-    const half = w / 2;
-    [[s.l, s.pl, 'L'], [s.r, s.pr, 'R']].forEach(([v, p, name], k) => {
-      const cx = half * k + half / 2, cy = h * 0.92, R = Math.min(half * 0.46, h * 0.82);
+  /** Zvislý VU meter: dva stĺpce (L a P), uprostred stupnica v dB, dole popisky. */
+  function drawVuVertical(g, w, h, dpr, s, style, scheme, fg) {
+    const labelH = h > 70 * dpr ? 14 * dpr : 0;
+    const scaleW = w > 40 * dpr ? Math.min(24 * dpr, w * 0.34) : 0;
+    const gap = scaleW ? 0 : Math.max(2, 3 * dpr);
+    const colW = (w - scaleW - gap) / 2;
+    const H = h - labelH;
+    const segH = Math.max(2, (H > 120 * dpr ? 4 : 3) * dpr), segGap = Math.max(1, 2 * dpr);
+    const gr = gradient(g, scheme === 'accent' ? 'classic' : scheme, 0, H, 0, 0);
+    const n = Math.max(4, Math.floor((H + segGap) / (segH + segGap)));
+    [[s.l, s.pl, 'L'], [s.r, s.pr, 'P']].forEach(([v, p, name], k) => {
+      const x = k ? colW + scaleW + gap : 0;
+      if (style === 'led') {
+        for (let i = 0; i < n; i++) {
+          const t = (i + 1) / n, y = H - (i + 1) * (segH + segGap) + segGap;
+          g.globalAlpha = t <= v + 0.5 / n ? 1 : 0.13;
+          g.fillStyle = gr || rainbow(t);
+          if (g.globalAlpha < 1 && !gr) g.fillStyle = 'rgba(127,127,127,1)';
+          g.fillRect(x, y, colW, segH);
+        }
+        g.globalAlpha = 1;
+      } else {
+        g.fillStyle = 'rgba(127,127,127,.16)';
+        g.fillRect(x, 0, colW, H);
+        g.fillStyle = gr || rainbow(v);
+        const r = Math.min(colW / 2, 3 * dpr), bh = H * v;
+        if (bh > 0.5) { g.beginPath(); if (g.roundRect) g.roundRect(x, H - bh, colW, bh, [r, r, 0, 0]); else g.rect(x, H - bh, colW, bh); g.fill(); }
+      }
+      if (p > 0.01) { g.fillStyle = p > 0.97 ? '#ef4444' : cssVar('--bs-body-color', '#fff'); g.fillRect(x, H - H * p - dpr, colW, 2 * dpr); }
+      if (labelH) { g.fillStyle = fg; g.font = `600 ${Math.round(10 * dpr)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText(name, x + colW / 2, h); }
+    });
+    if (scaleW) {
+      const big = H > 80 * dpr;
+      g.fillStyle = fg; g.strokeStyle = fg; g.lineWidth = Math.max(1, dpr * 0.8);
+      g.font = `${Math.round(8.5 * dpr)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      [0, -6, -12, -20, -30, -40].forEach(db => {
+        const y = H - H * ((db + 48) / 48);
+        if (big) g.fillText(db === 0 ? '0' : String(-db), colW + scaleW / 2, Math.max(5 * dpr, y));
+        else { g.beginPath(); g.moveTo(colW + scaleW * 0.3, y); g.lineTo(colW + scaleW * 0.7, y); g.stroke(); }
+      });
+      if (labelH) { g.font = `${Math.round(8 * dpr)}px system-ui, sans-serif`; g.textBaseline = 'bottom'; g.fillText('dB', colW + scaleW / 2, h); }
+    }
+    g.textAlign = 'start'; g.textBaseline = 'alphabetic';
+  }
+
+  function drawNeedles(g, w, h, dpr, s, scheme, fg, vertical) {
+    [[s.l, s.pl, 'L'], [s.r, s.pr, 'P']].forEach(([v, p, name], k) => {
+      const cw = vertical ? w : w / 2, ch = vertical ? h / 2 : h, ox = vertical ? 0 : cw * k, oy = vertical ? ch * k : 0;
+      const cx = ox + cw / 2, cy = oy + ch * 0.92, R = Math.min(cw * 0.46, ch * 0.82);
       const a0 = Math.PI * 1.2, a1 = Math.PI * 1.8;
       g.lineWidth = Math.max(1, 2 * dpr);
       g.strokeStyle = 'rgba(127,127,127,.35)';

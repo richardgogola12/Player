@@ -43,9 +43,9 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', resume: true, skipUnsupported: true,
+    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true,
     vu: 'led', vuColors: 'classic',
-    an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true }
+    an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm' }
   };
   const PREFS_KEY = 'player.prefs.' + USER.id;
   function mergePrefs(base, extra) {
@@ -85,6 +85,9 @@
     root.classList.toggle('no-album-col', !p.albumCol);
     root.classList.toggle('vu-off', p.vu === 'off');
     root.classList.toggle('an-np-off', !p.an.np);
+    root.classList.toggle('an-list-off', !p.an.list);
+    root.setAttribute('data-dock', p.an.listSize);
+    if (S.loaded) renderNote();
     if (!audio.paused) ensureEq();
     if (window.PlayerAudio) window.PlayerAudio.kick();
   }
@@ -352,6 +355,7 @@
     $('#np-context').textContent = S.context ? 'Hrá z: ' + S.context : 'Práve hrá';
     document.title = t ? `${t.title} – ${t.artist || ''}` : 'Prehrávač';
     updateFav();
+    loadCurrentNote();
     $$('.track-row').forEach(r => r.classList.toggle('playing', !!(t && +r.dataset.id === t.id)));
     if ('mediaSession' in navigator && t) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -465,7 +469,7 @@
   const EQ = { filters: [], on: false, gains: [0, 0, 0, 0, 0] };
   try { Object.assign(EQ, JSON.parse(localStorage.getItem('player.eq') || '{}')); } catch (e) { /* ignore */ }
   /** Audio graf (Web Audio) zapneme len keď ho treba: ekvalizér, VU meter alebo analyzátor. */
-  const needGraph = () => EQ.on || S.prefs.vu !== 'off' || S.prefs.an.np || route.name === 'visualizer';
+  const needGraph = () => EQ.on || S.prefs.vu !== 'off' || S.prefs.an.np || S.prefs.an.list || route.name === 'visualizer';
   function ensureEq() {
     if (Engine && (Engine.built || needGraph()) && Engine.ensure()) EQ.filters = Engine.filters;
     applyEq();
@@ -840,6 +844,9 @@
   let viewTitle = '';
   const currentViewTitle = () => viewTitle;
 
+  /** Pohľady so zoznamom skladieb – nad nimi je analyzátor, VU meter a poznámky k hranej skladbe. */
+  const DOCK_ROUTES = ['library', 'artist', 'album', 'genre', 'favorites', 'recent', 'playlist', 'queue', 'notes'];
+
   function parseHash() {
     const h = decodeURIComponent(location.hash.replace(/^#/, ''));
     const [name, ...rest] = h.split('/');
@@ -866,7 +873,10 @@
     const view = $('#view');
     const q = $('#search').value.trim();
     currentList = [];
-    if (q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name)) { renderSearch(view, q); setActiveNav(); return; }
+    const searching = q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name);
+    $('.main').classList.toggle('dock-route', !!searching || DOCK_ROUTES.includes(route.name));
+    if (window.PlayerAudio) window.PlayerAudio.kick();
+    if (searching) { renderSearch(view, q); setActiveNav(); return; }
     const fn = VIEWS[route.name] || VIEWS.library;
     fn(view, route.arg);
     setActiveNav();
@@ -1079,7 +1089,7 @@
       ${supported ? '' : '<div class="alert alert-warning">Tento prehliadač nepodporuje Web Audio, analyzátor nebude fungovať.</div>'}
       <div class="vis-stage" id="vis-stage">
         <canvas class="vis-big" data-vis="spec"></canvas>
-        <canvas class="vis-vu-big vis-vu" data-vis="vu"></canvas>
+        <canvas class="vis-vu-big vis-vu" data-vis="vu" data-orient="v"></canvas>
       </div>
       <div class="row g-3 mt-1">
         <div class="col-lg-8"><div class="card"><div class="card-body">
@@ -1097,6 +1107,7 @@
             <div class="col-sm-6"><label class="small w-100">Frekvenčná stupnica<select class="form-select" data-pref="an.scale"><option value="log">Logaritmická (ako ucho)</option><option value="linear">Lineárna</option></select></label></div>
             <div class="col-sm-6 d-flex flex-column justify-content-end gap-1">
               <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="an-peaks" data-pref="an.peaks"><label class="form-check-label" for="an-peaks">Padajúce špičky</label></div>
+              <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="an-list" data-pref="an.list"><label class="form-check-label" for="an-list">Zobraziť nad zoznamom skladieb</label></div>
               <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="an-np" data-pref="an.np"><label class="form-check-label" for="an-np">Zobraziť aj v prehrávači</label></div>
             </div>
           </div>
@@ -1105,7 +1116,7 @@
           <h2 class="h5"><i class="bi bi-speedometer"></i> VU meter</h2>
           <label class="small w-100 mb-2">Štýl<select class="form-select" data-pref="vu"><option value="off">Vypnutý</option><option value="led">LED</option><option value="bar">Plynulý pás</option><option value="needle">Ručičkový (analógový)</option></select></label>
           <label class="small w-100 mb-2">Farby<select class="form-select" data-pref="vuColors">${schemeOptions()}</select></label>
-          <p class="small text-body-secondary mb-0">VU meter ukazuje hlasitosť ľavého (L) a pravého (P) kanála. Malý VU meter je aj v spodnej lište prehrávača.</p>
+          <p class="small text-body-secondary mb-0">VU meter ukazuje hlasitosť ľavého (L) a pravého (P) kanála. Zvislý VU meter je vedľa analyzátora nad zoznamom skladieb a malý aj v spodnej lište prehrávača.</p>
           <p class="small text-body-secondary mt-2 mb-0">Na iPhone môže zapnutý analyzátor alebo VU meter obmedziť prehrávanie pri zamknutej obrazovke.</p>
         </div></div></div>
       </div>`;
@@ -1125,6 +1136,44 @@
   }
 
   // ------------------------------------------------------------------ poznámky ku skladbám
+  /** Poznámka k práve hranej skladbe – zobrazí sa hneď pod analyzátorom a v celoobrazovkovom prehrávači. */
+  const CUR_NOTE = { id: 0, html: '', req: 0 };
+  let npShowNote = true;
+  let dockNoteCollapsed = false;
+  try { dockNoteCollapsed = localStorage.getItem('player.dockNote') === '0'; } catch (e) { /* ignore */ }
+  async function loadCurrentNote(force) {
+    const t = current();
+    if (!t || !t.note) { CUR_NOTE.req++; CUR_NOTE.id = t ? t.id : 0; CUR_NOTE.html = ''; renderNote(); return; }
+    if (!force && CUR_NOTE.id === t.id && CUR_NOTE.html) { renderNote(); return; }
+    if (CUR_NOTE.id !== t.id) { CUR_NOTE.html = ''; npShowNote = true; }
+    CUR_NOTE.id = t.id;
+    const req = ++CUR_NOTE.req;
+    try {
+      const { note } = await P.api('note_get', undefined, { query: { id: t.id } });
+      if (req !== CUR_NOTE.req) return;
+      CUR_NOTE.html = note.content || '';
+    } catch (e) { if (req === CUR_NOTE.req) CUR_NOTE.html = ''; }
+    renderNote();
+  }
+  function renderNote() {
+    const t = current();
+    const has = !!(t && CUR_NOTE.id === t.id && CUR_NOTE.html && S.prefs.noteAuto);
+    const box = $('#dock-note'), body = $('#dock-note-body');
+    box.hidden = !has;
+    box.classList.toggle('collapsed', dockNoteCollapsed);
+    $('#now-dock').classList.toggle('has-note', has);
+    $('.main').classList.toggle('with-note', has && !dockNoteCollapsed);
+    const key = has ? t.id + ':' + CUR_NOTE.html.length + ':' + CUR_NOTE.req : '';
+    if (body.dataset.key !== key) {
+      body.innerHTML = has ? CUR_NOTE.html : '';
+      $('#np-note-body').innerHTML = has ? CUR_NOTE.html : '';
+      body.dataset.key = key;
+    }
+    $('#dock-note-title').textContent = has ? '· ' + t.title : '';
+    $('#np-note-btn').hidden = !has;
+    $('#now-playing').classList.toggle('show-note', has && npShowNote);
+    $('#np-note-btn').classList.toggle('active', has && npShowNote);
+  }
   const NOTE = { track: null, dirty: false, timer: null, saving: null };
   const noteEd = $('#note-editor');
   const noteStatus = (txt) => { $('#note-status').textContent = txt; };
@@ -1150,6 +1199,7 @@
     const t = NOTE.track;
     NOTE.saving = P.api('note_save', { id: t.id, content: noteEd.innerHTML }).then(r => {
       t.note = r.has;
+      const cur = current(); if (cur && cur.id === t.id) loadCurrentNote(true);
       noteStatus('Uložené ' + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }));
     }).catch(e => { NOTE.dirty = true; noteStatus('Chyba: ' + e.message); });
     return NOTE.saving;
@@ -1448,7 +1498,10 @@
               <div class="col-6"><label class="small w-100">VU meter<select class="form-select form-select-sm" data-pref="vu"><option value="off">Vypnutý</option><option value="led">LED</option><option value="bar">Plynulý pás</option><option value="needle">Ručičkový (analógový)</option></select></label></div>
               <div class="col-6"><label class="small w-100">Farby VU<select class="form-select form-select-sm" data-pref="vuColors">${schemeOptions()}</select></label></div>
             </div>
+            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-anlist" data-pref="an.list"><label class="form-check-label" for="pf-anlist">Analyzátor a VU meter nad zoznamom skladieb</label></div>
+            <label class="small w-100 mt-1">Výška vizualizácie nad skladbami<select class="form-select form-select-sm" data-pref="an.listSize"><option value="s">Nízka</option><option value="m">Stredná</option><option value="l">Vysoká</option></select></label>
             <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-annp" data-pref="an.np"><label class="form-check-label" for="pf-annp">Analyzátor v celoobrazovkovom prehrávači</label></div>
+            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-note" data-pref="noteAuto"><label class="form-check-label" for="pf-note">Hneď zobraziť poznámky k hranej skladbe</label></div>
             <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#visualizer"><i class="bi bi-sliders"></i> Ďalšie nastavenia analyzátora</a>
           </div></div>
           <div class="card mb-3"><div class="card-body">
@@ -1545,6 +1598,13 @@
         case 'np-add-playlist': if (current()) pickPlaylist([current().id]); break;
         case 'np-edit': if (current()) editTrack(current()); break;
         case 'np-notes': if (current()) openNotes(current()); break;
+        case 'np-note-toggle': npShowNote = !npShowNote; renderNote(); break;
+        case 'dock-note-collapse':
+          dockNoteCollapsed = !dockNoteCollapsed;
+          try { localStorage.setItem('player.dockNote', dockNoteCollapsed ? '0' : '1'); } catch (err) { /* ignore */ }
+          renderNote(); break;
+        case 'dock-hide': setPref('an.list', false); P.toast('Vizualizácia je skrytá. Znova ju zapnete v Nastaveniach alebo vo Vizualizácii.'); break;
+        case 'dock-size': setPref('an.listSize', { s: 'm', m: 'l', l: 's' }[S.prefs.an.listSize] || 'm'); break;
         case 'go-visualizer': closeNowPlaying(); location.hash = '#visualizer'; break;
         case 'np-download': if (current()) location.href = `${BASE}stream.php?id=${current().id}&download=1`; break;
         case 'play-all': playList(visibleTrackIds(), 0, viewTitle); break;
