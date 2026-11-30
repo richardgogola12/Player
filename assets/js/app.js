@@ -1150,6 +1150,22 @@
     $$('[data-sh-del]', box).forEach(b => b.onclick = async () => { await P.api('share_delete', { token: b.dataset.shDel }, { noQueue: true }); loadShares(view); });
   }
 
+  // ------------------------------------------------------------------ stiahnutie ZIP (hudba + .m3u8)
+  async function downloadZip(params) {
+    try {
+      const r = await P.api('export_zip', { ...params, dry: 1 }, { noQueue: true });
+      if (r.bytes > r.limit) { P.toast('Výber má viac ako 4 GB – stiahnite ho po albumoch alebo playlistoch.', 'warning', 6000); return; }
+      if (!await confirmDlg('Stiahnuť ZIP?', `${r.count} ${plural(r.count, 'skladba', 'skladby', 'skladieb')} · ${fmtBytes(r.bytes)}. Sťahovanie môže chvíľu trvať.`, 'Stiahnuť', false)) return;
+      let fr = $('#dl-frame');
+      if (!fr) { fr = document.createElement('iframe'); fr.name = 'dl-frame'; fr.id = 'dl-frame'; fr.hidden = true; document.body.appendChild(fr); }
+      const f = document.createElement('form');
+      f.method = 'post'; f.action = 'api.php?action=export_zip'; f.target = 'dl-frame'; f.hidden = true;
+      Object.entries({ ...params, csrf: window.PLAYER_CSRF }).forEach(([k, v]) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i); });
+      document.body.appendChild(f); f.submit(); f.remove();
+      P.toast('Sťahovanie ZIP sa začalo', 'success');
+    } catch (err) { P.toast(err.message, 'danger'); }
+  }
+
   // ------------------------------------------------------------------ hromadná úprava značiek a hľadanie obalov
   function bulkEdit(list, { search = false } = {}) {
     list = list.filter(Boolean);
@@ -1614,7 +1630,8 @@
   const playBtns = (extra = '') => `<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať</button>
     <button class="btn btn-outline-secondary btn-pill offline-btn" data-action="offline-list" title="Uložiť do zariadenia na počúvanie bez internetu"><i class="bi bi-cloud-arrow-down"></i> Offline</button>
     <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>${extra}
-    <button class="btn btn-outline-secondary btn-pill btn-icon-pill" data-action="bulk-edit" title="Hromadne upraviť údaje a obal skladieb v zozname" aria-label="Hromadná úprava"><i class="bi bi-pencil-square"></i></button>`;
+    <button class="btn btn-outline-secondary btn-pill btn-icon-pill" data-action="bulk-edit" title="Hromadne upraviť údaje a obal skladieb v zozname" aria-label="Hromadná úprava"><i class="bi bi-pencil-square"></i></button>
+    <button class="btn btn-outline-secondary btn-pill btn-icon-pill" data-action="zip-list" title="Stiahnuť skladby v zozname ako ZIP (s playlistom .m3u8)" aria-label="Stiahnuť ZIP"><i class="bi bi-file-zip"></i></button>`;
   const summary = (list) => `${list.length} ${plural(list.length, 'skladba', 'skladby', 'skladieb')} · ${fmtLong(list.reduce((a, t) => a + (t.duration || 0), 0))}`;
 
   function gridHtml(items) {
@@ -2821,6 +2838,24 @@
             ${S.quota && S.quota.limit ? `<div class="small mb-1">Miesto: ${fmtBytes(S.quota.used)} z ${fmtBytes(S.quota.limit)}</div><div class="progress mb-3" style="height:6px"><div class="progress-bar ${S.quota.used > S.quota.limit * 0.9 ? 'bg-danger' : ''}" style="width:${Math.min(100, Math.round(S.quota.used / S.quota.limit * 100))}%"></div></div>` : ''}
             <button class="btn btn-sm btn-outline-danger" data-action="clear-history"><i class="bi bi-clock-history"></i> Vymazať históriu počúvania</button>
           </div></div>
+          <div class="card mt-3"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-box-arrow-down"></i> Export a záloha</h2>
+            <p class="small text-body-secondary mb-2">Údaje = playlisty, obľúbené, poznámky, texty piesní, história, nastavenia a údaje skladieb (bez hudobných súborov). Hudba sa stiahne ako ZIP po interpretoch a albumoch aj s playlistami (.m3u8).</p>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+              <a class="btn btn-sm btn-outline-primary btn-pill" href="api.php?action=export_json" download><i class="bi bi-filetype-json"></i> Stiahnuť údaje (JSON)</a>
+              <button class="btn btn-sm btn-outline-primary btn-pill" data-action="zip-library"><i class="bi bi-file-zip"></i> Stiahnuť celú hudbu (ZIP)</button>
+            </div>
+            <form id="import-form" class="vstack gap-1">
+              <label class="small fw-semibold">Obnoviť zo súboru exportu</label>
+              <input class="form-control form-control-sm" type="file" name="file" accept=".json,application/json" required>
+              <label class="form-check small"><input class="form-check-input" type="checkbox" name="history" value="1" checked> Doplniť históriu počúvania</label>
+              <label class="form-check small"><input class="form-check-input" type="checkbox" name="tags" value="1"> Prepísať údaje skladieb (názov, interpret, album…) podľa zálohy</label>
+              <label class="form-check small"><input class="form-check-input" type="checkbox" name="prefs" value="1"> Obnoviť nastavenia vzhľadu a prehrávania</label>
+              <button class="btn btn-sm btn-outline-secondary btn-pill align-self-start mt-1"><i class="bi bi-upload"></i> Obnoviť</button>
+              <div class="small text-body-secondary">Nič sa nemaže, len dopĺňa. Skladby sa spárujú podľa interpreta, názvu a dĺžky – hudbu treba mať nahratú.</div>
+              <div id="import-result" class="small"></div>
+            </form>
+          </div></div>
         </div>
         <div class="col-12"><div class="card"><div class="card-body small">
           <h2 class="h5"><i class="bi bi-keyboard"></i> Klávesové skratky</h2>
@@ -2854,6 +2889,21 @@
     loadKeys(view);
     loadSessions(view);
     loadShares(view);
+    $('#import-form', view).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target, out = $('#import-result', view), btn = f.querySelector('button');
+      btn.disabled = true; out.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Obnovujem…';
+      try {
+        const { summary: x } = await P.api('import_json', new FormData(f), { noQueue: true });
+        out.innerHTML = `<div class="alert alert-success py-2 mb-0">Spárované skladby: <b>${x.matched}</b> z ${x.total}<br>
+          Obľúbené: ${x.favorites} · Poznámky: ${x.notes} · Texty: ${x.lyrics} · Playlisty: ${x.playlists} · História: ${x.history}${x.tags ? ` · Upravené údaje: ${x.tags}` : ''}${x.prefs ? ' · Nastavenia obnovené' : ''}
+          ${x.matched < x.total ? `<br><span class="text-body-secondary">${x.total - x.matched} skladieb sa nenašlo v knižnici – nahrajte ich a obnovte znova.</span>` : ''}</div>`;
+        f.reset();
+        await Promise.all([reloadTracks(), reloadPlaylists()]);
+        if (x.prefs) location.reload();
+      } catch (err) { out.innerHTML = `<div class="text-danger">${esc(err.message)}</div>`; }
+      btn.disabled = false;
+    });
     const rgInfo = () => {
       const box = $('#rg-info', view); if (!box || !box.isConnected) return;
       const missing = S.tracks.filter(t => t.gain === null && !RG.failed.has(t.id)).length;
@@ -3050,6 +3100,8 @@
         }
         case 'add-all-playlist': pickPlaylist(visibleTrackIds()); break;
         case 'bulk-edit': bulkEdit(currentList.slice()); break;
+        case 'zip-library': downloadZip({ scope: 'library' }); break;
+        case 'zip-list': downloadZip(route.name === 'playlist' ? { scope: 'playlist', id: route.arg } : route.name === 'library' && !$('#search').value.trim() ? { scope: 'library' } : { scope: 'ids', ids: visibleTrackIds().join(','), name: viewTitle }); break;
         case 'album-cover': bulkEdit(currentList.slice(), { search: true }); break;
         case 'new-playlist': newPlaylist(); break;
         case 'pl-rename': {

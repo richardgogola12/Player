@@ -8,6 +8,7 @@ require_once __DIR__ . '/inc/schema.php';
 require __DIR__ . '/inc/cleanup.php';
 require __DIR__ . '/inc/updater.php';
 require __DIR__ . '/inc/security.php';
+require __DIR__ . '/inc/export.php';
 
 $me = require_login();
 if (!$me['is_admin']) {
@@ -30,7 +31,7 @@ function back(string $tab, string $extra = ''): void
 
 /** Akcie, pri ktorých treba znova zadať heslo (ak od posledného zadania ubehlo viac ako 15 minút). */
 const ADMIN_SENSITIVE = ['toggle_admin', 'reset_password', 'delete_user', 'delete_passkeys', 'delete_tracks', 'settings', 'security_settings',
-    'update_settings', 'update_apply', 'update_rollback', 'backup_restore', 'wa_reset_origin', 'user_quota', 'revoke_user_sessions'];
+    'update_settings', 'update_apply', 'update_rollback', 'backup_restore', 'wa_reset_origin', 'user_quota', 'revoke_user_sessions', 'db_dump'];
 
 /** Stránka „Potvrďte heslo“ – po zadaní hesla sa pôvodná akcia vykoná bez ďalšieho klikania. */
 function admin_reauth_page(?string $error): void
@@ -243,6 +244,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 admin_log('update_rollback', $name);
                 flash($r['errors'] ? 'warning' : 'success', 'Vrátená verzia spred poslednej aktualizácie. Zmenených súborov: ' . $r['changed']);
                 back('update');
+
+            case 'db_dump':
+                admin_log('db_dump', '');
+                db_dump_stream();
 
             case 'backup_create':
                 $name = create_backup('rucna');
@@ -640,6 +645,14 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
       </div></div>
     </div>
     <div class="col-lg-5">
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h5"><i class="bi bi-database-down"></i> Záloha databázy</h2>
+        <p class="small text-body-secondary">Stiahne kompletnú SQL zálohu všetkých tabuliek prehrávača (používatelia, skladby, playlisty, poznámky, nastavenia<?= function_exists('deflate_init') ? ', komprimované .sql.gz' : '' ?>).
+          Obnovíte ju importom napr. cez phpMyAdmin. Hudobné súbory a obaly nie sú v SQL – zálohujte priečinok <code>storage</code> (alebo si každý používateľ stiahne ZIP v Nastaveniach → Export).</p>
+        <p class="small text-warning-emphasis mb-2"><i class="bi bi-shield-lock"></i> Súbor obsahuje hashe hesiel, e-maily a nastavenia – uchovávajte ho bezpečne.</p>
+        <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="db_dump">
+          <button class="btn btn-outline-primary btn-pill"><i class="bi bi-download"></i> Stiahnuť zálohu databázy</button></form>
+      </div></div>
       <div class="card"><div class="card-body">
         <h2 class="h5"><i class="bi bi-gear"></i> Zdroj aktualizácií</h2>
         <form method="post" class="vstack gap-2">

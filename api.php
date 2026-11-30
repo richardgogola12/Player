@@ -10,6 +10,7 @@ require __DIR__ . '/inc/library.php';
 require __DIR__ . '/inc/notes.php';
 require __DIR__ . '/inc/share.php';
 require __DIR__ . '/inc/covers.php';
+require __DIR__ . '/inc/export.php';
 
 $action = (string)($_GET['action'] ?? '');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -378,6 +379,102 @@ try {
             sess_set('cover_search', array_values($hits));
             session_write_close();
             json_out(['results' => cover_search($artist, $album)]);
+
+        case 'export_json':
+            session_write_close();
+            $data = user_export_data($uid);
+            $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
+            header('Content-Type: application/json; charset=utf-8');
+            header('Content-Disposition: attachment; filename="player-export-' . date('Y-m-d') . '.json"');
+            header('Cache-Control: no-store');
+            echo $json;
+            exit;
+
+        case 'import_json':
+            need_post($method);
+            session_write_close();
+            $f = $_FILES['file'] ?? null;
+            if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || $f['size'] > 50 * 1024 * 1024) {
+                throw new HttpError('Nahrajte súbor exportu (.json, max. 50 MB).', 422);
+            }
+            $data = json_decode((string)file_get_contents($f['tmp_name']), true);
+            if (!is_array($data)) {
+                throw new HttpError('Súbor nie je platný JSON.', 422);
+            }
+            $sum = user_import_data($uid, $data, ['tags' => !empty($input['tags']), 'history' => !empty($input['history']), 'prefs' => !empty($input['prefs'])]);
+            json_out(['summary' => $sum]);
+
+        case 'export_zip':
+            need_post($method);
+            session_write_close();
+            $scope = (string)($input['scope'] ?? 'library');
+            $label = 'Hudba';
+            $flat = true;
+            $playlistsM3u = [];
+            if ($scope === 'playlist') {
+                $pid = own_playlist($uid, (int)($input['id'] ?? 0));
+                $st = db()->prepare('SELECT t.* FROM ' . t('playlist_tracks') . ' pt JOIN ' . t('tracks') . ' t ON t.id = pt.track_id WHERE pt.playlist_id = ? AND t.user_id = ? ORDER BY pt.position, pt.id');
+                $st->execute([$pid, $uid]);
+                $rows = $st->fetchAll();
+                $st = db()->prepare('SELECT name FROM ' . t('playlists') . ' WHERE id = ?');
+                $st->execute([$pid]);
+                $label = (string)$st->fetchColumn();
+            } elseif ($scope === 'ids') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($input['ids'] ?? ''))))));
+                $rows = [];
+                foreach (array_chunk($ids, 500) as $chunk) {
+                    $st = db()->prepare('SELECT * FROM ' . t('tracks') . ' WHERE user_id = ? AND id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+                    $st->execute(array_merge([$uid], $chunk));
+                    foreach ($st->fetchAll() as $r) {
+                        $rows[(int)$r['id']] = $r;
+                    }
+                }
+                $rows = array_values(array_filter(array_map(fn($id) => $rows[$id] ?? null, $ids)));
+                $label = in_str($input, 'name', 80) ?: 'Výber';
+            } else {
+                $st = db()->prepare('SELECT * FROM ' . t('tracks') . ' WHERE user_id = ? ORDER BY artist, album, track_no, title');
+                $st->execute([$uid]);
+                $rows = $st->fetchAll();
+                $flat = false;
+                $label = 'Knižnica';
+                $st = db()->prepare('SELECT id, name FROM ' . t('playlists') . ' WHERE user_id = ? ORDER BY name');
+                $st->execute([$uid]);
+                $playlistsM3u = $st->fetchAll();
+            }
+            if (!$rows) {
+                throw new HttpError('Nie sú tu žiadne skladby.', 422);
+            }
+            $names = zip_names($rows, $flat);
+            $bytes = array_sum(array_map(fn($r) => (int)$r['file_size'], $rows));
+            if (!empty($input['dry'])) {
+                json_out(['count' => count($rows), 'bytes' => $bytes, 'limit' => 0xFFFFFFFF - 1024 * 1024]);
+            }
+            $entries = [];
+            foreach ($rows as $r) {
+                $entries[] = [$names[(int)$r['id']], track_path($r), null];
+            }
+            $base = zip_safe($label, 'Hudba');
+            if ($flat) {
+                $entries[] = [$base . '.m3u8', null, m3u_text($rows, $names)];
+            } else {
+                $byId = [];
+                foreach ($rows as $r) {
+                    $byId[(int)$r['id']] = $r;
+                }
+                $usedPl = [];
+                foreach ($playlistsM3u as $pl) {
+                    $st = db()->prepare('SELECT track_id FROM ' . t('playlist_tracks') . ' WHERE playlist_id = ? ORDER BY position, id');
+                    $st->execute([$pl['id']]);
+                    $pts = array_values(array_filter(array_map(fn($id) => $byId[(int)$id] ?? null, $st->fetchAll(PDO::FETCH_COLUMN))));
+                    $n = zip_safe((string)$pl['name'], 'Playlist');
+                    for ($i = 2; isset($usedPl[mb_strtolower($n)]); $i++) {
+                        $n = zip_safe((string)$pl['name'], 'Playlist') . " ($i)";
+                    }
+                    $usedPl[mb_strtolower($n)] = true;
+                    $entries[] = ['Playlisty/' . $n . '.m3u8', null, m3u_text($pts, $names, '../')];
+                }
+            }
+            zip_stream($base . '.zip', $entries);
 
         case 'cover_preview':
             session_write_close();

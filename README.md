@@ -20,6 +20,7 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Štatistiky:** počúvanosť po dňoch, hodinách a dňoch v týždni, top skladby, interpreti a albumy
 - **Zdieľanie odkazom:** verejný odkaz na skladbu alebo playlist (voliteľne so sťahovaním a dátumom platnosti), kedykoľvek zrušiteľný
 - **Hromadná úprava:** interpret, album, žáner a rok naraz pre celý album, playlist alebo výber; **vyhľadanie obalu** na internete (iTunes, MusicBrainz / Cover Art Archive)
+- **Export a záloha:** stiahnutie vlastných údajov (JSON) a ich obnova, stiahnutie hudby ako ZIP (celá knižnica po interpretoch/albumoch, playlist alebo album) aj s playlistami .m3u8; admin si stiahne SQL zálohu databázy
 - **PWA:** inštalácia na plochu, offline stránka, cache statických súborov a obalov
 - **Administrácia:** **aktualizácia cez web z GitHubu so zálohou a obnovou**, prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
 
