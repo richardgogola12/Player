@@ -1,11 +1,12 @@
 /* Service worker – PWA: offline shell, cache statických súborov a obalov. */
-const VERSION = 'player-v1.1.0';
+const VERSION = 'player-v1.2.0';
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
 const STATIC = [
   'assets/css/app.css',
   'assets/js/common.js',
   'assets/js/app.js',
   'assets/js/auth.js',
+  'assets/js/visual.js',
   'assets/vendor/bootstrap/bootstrap.min.css',
   'assets/vendor/bootstrap/bootstrap.bundle.min.js',
   'assets/vendor/bootstrap-icons/bootstrap-icons.min.css',
@@ -33,7 +34,7 @@ self.addEventListener('fetch', (e) => {
   const path = url.pathname;
 
   // Audio stream a API – vždy zo siete (range požiadavky, aktuálne dáta).
-  if (path.endsWith('/stream.php') || path.endsWith('/api.php') || path.endsWith('/logout.php') || path.includes('/admin')) return;
+  if (path.endsWith('/stream.php') || path.endsWith('/note_image.php') || path.endsWith('/api.php') || path.endsWith('/logout.php') || path.includes('/admin')) return;
 
   // Navigácia: vždy zo siete (stránky obsahujú osobné údaje, preto sa neukladajú), pri výpadku offline stránka.
   if (req.mode === 'navigate') {

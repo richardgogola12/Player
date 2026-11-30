@@ -110,6 +110,12 @@ function cleanup_tasks(): array
             'preview' => function () { $f = orphan_covers(); return ['count' => count($f), 'size' => files_size($f)]; },
             'run' => fn() => unlink_all(orphan_covers()),
         ],
+        'note_images' => [
+            'label' => 'Nepoužívané obrázky z poznámok',
+            'desc' => 'Obrázky v storage/notes, ktoré už nie sú v žiadnej poznámke (staršie ako 1 hodina).',
+            'preview' => function () { require_once __DIR__ . '/notes.php'; $f = orphan_note_images(); return ['count' => count($f), 'size' => files_size($f)]; },
+            'run' => function () { require_once __DIR__ . '/notes.php'; return unlink_all(orphan_note_images()); },
+        ],
         'tmp' => [
             'label' => 'Dočasné súbory',
             'desc' => 'Súbory v storage/tmp staršie ako 1 hodina.',

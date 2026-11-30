@@ -67,13 +67,15 @@ function track_row(array $r): array
         'last_played' => $r['last_played'],
         'added' => $r['created_at'],
         'fav' => !empty($r['fav']),
+        'note' => !empty($r['has_note']),
     ];
 }
 
 function list_tracks(int $uid): array
 {
-    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav FROM ' . t('tracks') . ' t
+    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav, (n.track_id IS NOT NULL) AS has_note FROM ' . t('tracks') . ' t
         LEFT JOIN ' . t('favorites') . ' f ON f.track_id = t.id AND f.user_id = t.user_id
+        LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id
         WHERE t.user_id = ? ORDER BY t.artist, t.album, t.track_no, t.title');
     $st->execute([$uid]);
     return array_map('track_row', $st->fetchAll());
@@ -81,8 +83,9 @@ function list_tracks(int $uid): array
 
 function get_track(int $uid, int $id): array
 {
-    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav FROM ' . t('tracks') . ' t
-        LEFT JOIN ' . t('favorites') . ' f ON f.track_id = t.id AND f.user_id = t.user_id WHERE t.id = ? AND t.user_id = ?');
+    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav, (n.track_id IS NOT NULL) AS has_note FROM ' . t('tracks') . ' t
+        LEFT JOIN ' . t('favorites') . ' f ON f.track_id = t.id AND f.user_id = t.user_id
+        LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id WHERE t.id = ? AND t.user_id = ?');
     $st->execute([$id, $uid]);
     $r = $st->fetch();
     if (!$r) {

@@ -6,7 +6,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/inc/bootstrap.php';
-require __DIR__ . '/inc/schema.php';
+require_once __DIR__ . '/inc/schema.php';
 require __DIR__ . '/inc/layout.php';
 
 $locked = player_installed() || is_file(PLAYER_STORAGE . '/install.lock');
@@ -76,6 +76,7 @@ if (!$locked && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     ->execute([$v['admin_user'], $v['admin_email'] ?: null, password_hash($pass, PASSWORD_DEFAULT)]);
             }
             $pdo->exec("INSERT IGNORE INTO `{$prefix}settings` (k, v) VALUES ('allow_registration', '1'), ('installed_at', NOW())");
+            $pdo->prepare("INSERT INTO `{$prefix}settings` (k, v) VALUES ('schema_version', ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")->execute([(string)PLAYER_SCHEMA_VERSION]);
 
             $config = [
                 'db_host' => $v['db_host'],

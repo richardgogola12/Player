@@ -339,3 +339,80 @@ kbd { background: var(--pl-surface-2); color: inherit; border: 1px solid var(--b
 [data-bs-theme="light"] .btn-play { background: #1d1f27; color: #fff; }
 [data-bs-theme="light"] .mc-img, [data-bs-theme="light"] .vh-cover { box-shadow: 0 8px 24px rgba(16, 24, 40, .15); }
 [data-bs-theme="light"] .player-bar { box-shadow: 0 -4px 20px rgba(16, 24, 40, .06); }
+
+/* ---------------- farebné akcenty ---------------- */
+[data-accent="blue"]   { --pl-accent: #3b82f6; --pl-accent-2: #22d3ee; }
+[data-accent="teal"]   { --pl-accent: #14b8a6; --pl-accent-2: #84cc16; }
+[data-accent="green"]  { --pl-accent: #22c55e; --pl-accent-2: #a3e635; }
+[data-accent="orange"] { --pl-accent: #f97316; --pl-accent-2: #facc15; }
+[data-accent="red"]    { --pl-accent: #ef4444; --pl-accent-2: #f97316; }
+[data-accent="pink"]   { --pl-accent: #ec4899; --pl-accent-2: #a855f7; }
+[data-accent="gold"]   { --pl-accent: #eab308; --pl-accent-2: #f97316; }
+:root[data-accent] {
+  --bs-primary: var(--pl-accent);
+  --bs-link-color: color-mix(in srgb, var(--pl-accent) 75%, #fff);
+  --bs-link-hover-color: color-mix(in srgb, var(--pl-accent) 55%, #fff);
+}
+:root[data-accent][data-bs-theme="light"] { --bs-link-color: color-mix(in srgb, var(--pl-accent) 85%, #000); --bs-link-hover-color: var(--pl-accent); }
+:root[data-accent] .btn-primary { --bs-btn-hover-bg: color-mix(in srgb, var(--pl-accent) 85%, #000); --bs-btn-hover-border-color: color-mix(in srgb, var(--pl-accent) 85%, #000); --bs-btn-active-bg: color-mix(in srgb, var(--pl-accent) 75%, #000); }
+:root[data-accent] .side-nav .nav-link.active { background: color-mix(in srgb, var(--pl-accent) 16%, transparent); }
+:root[data-accent] .drop-zone:hover, :root[data-accent] .drop-zone.over { background: color-mix(in srgb, var(--pl-accent) 8%, transparent); }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid transparent; background: var(--c); box-shadow: inset 0 0 0 2px var(--bs-body-bg); cursor: pointer; }
+.swatch.active { border-color: var(--c); box-shadow: inset 0 0 0 3px var(--bs-body-bg); transform: scale(1.08); }
+
+/* ---------------- hustota, písmo, prepínače UI ---------------- */
+[data-font="sm"] body { font-size: .9rem; }
+[data-font="lg"] body { font-size: 1.08rem; }
+[data-font="xl"] body { font-size: 1.18rem; }
+[data-font="lg"] .tr-title, [data-font="xl"] .tr-title { font-size: 1.05em; }
+[data-density="compact"] .track-row { padding-top: 3px; padding-bottom: 3px; gap: 10px; }
+[data-density="compact"] .tr-cover { width: 34px; height: 34px; border-radius: 6px; }
+[data-density="compact"] .card-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+[data-density="comfortable"] .track-row { padding-top: 12px; padding-bottom: 12px; }
+[data-density="comfortable"] .tr-cover { width: 54px; height: 54px; }
+[data-density="comfortable"] .card-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 24px; }
+.no-covers .tr-cover { display: none; }
+.no-album-col .tr-album { display: none !important; }
+.no-blur .np-bg { display: none; }
+.no-anim *, .no-anim *::before, .no-anim *::after { animation: none !important; transition: none !important; }
+.note-btn { color: var(--pl-accent); }
+
+/* ---------------- VU meter a analyzátor ---------------- */
+.pb-vu { width: 110px; height: 22px; margin-right: 6px; cursor: pointer; }
+.vu-off .vis-vu { display: none !important; }
+.np-analyzer { width: 100%; height: 72px; margin-top: 4px; cursor: pointer; }
+.np-vu { width: 100%; height: 22px; margin-top: 6px; }
+.an-np-off .np-analyzer { display: none; }
+@media (max-height: 700px) { .np-analyzer { height: 48px; } }
+.vis-stage { background: radial-gradient(120% 120% at 50% 0%, color-mix(in srgb, var(--pl-accent) 12%, transparent), transparent 70%), var(--pl-surface);
+  border: 1px solid var(--bs-border-color); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.vis-big { width: 100%; height: min(46vh, 380px); display: block; }
+.vis-vu-big { width: 100%; height: 56px; display: block; }
+[data-vu="needle"] .vis-vu-big { height: 120px; }
+[data-vu="needle"] .pb-vu { width: 90px; height: 30px; }
+[data-vu="needle"] .np-vu { height: 60px; }
+.vis-stage:fullscreen { justify-content: center; padding: 4vh 4vw; background: #000; }
+.vis-stage:fullscreen .vis-big { height: 75vh; }
+.vis-stage:fullscreen .vis-vu-big { height: 12vh; }
+
+/* ---------------- poznámky ---------------- */
+.note-toolbar { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 10px; border-bottom: 1px solid var(--bs-border-color); background: var(--pl-surface-2); position: sticky; top: 0; z-index: 2; }
+.note-toolbar button { border: 0; background: transparent; color: inherit; width: 36px; height: 36px; border-radius: 8px; font-size: 1.05rem; }
+.note-toolbar button:hover { background: var(--pl-hover); }
+.note-toolbar .sep { width: 1px; background: var(--bs-border-color); margin: 6px 4px; }
+.note-editor { min-height: 50vh; padding: 18px 22px; outline: none; line-height: 1.6; overflow-wrap: anywhere; }
+.note-editor:empty::before { content: attr(data-placeholder); color: var(--bs-secondary-color); }
+.note-editor img { display: block; max-width: 100%; height: auto; border-radius: 10px; margin: 6px 0; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }
+.note-editor blockquote { border-left: 4px solid var(--pl-accent); margin: .5rem 0; padding: .25rem 1rem; color: var(--bs-secondary-color); }
+.note-editor h2 { font-size: 1.5rem; font-weight: 800; margin-top: .75rem; }
+.note-editor h3 { font-size: 1.2rem; font-weight: 700; margin-top: .6rem; }
+.note-editor mark { background: color-mix(in srgb, var(--pl-accent-2) 40%, transparent); color: inherit; padding: 0 .15em; border-radius: 3px; }
+.note-editor pre { background: var(--pl-surface-2); padding: .75rem; border-radius: 8px; }
+
+/* ---------------- pretiahnutie súborov ---------------- */
+.drop-overlay { position: fixed; inset: 0; z-index: 1100; display: none; align-items: center; justify-content: center; pointer-events: none;
+  background: color-mix(in srgb, var(--pl-accent) 22%, rgba(0, 0, 0, .55)); backdrop-filter: blur(4px); color: #fff; font-size: 1.3rem; font-weight: 700; text-align: center; }
+.drop-overlay.show { display: flex; }
+.drop-overlay i { font-size: 4rem; display: block; }
+.drop-zone { cursor: default; }

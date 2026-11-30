@@ -18,6 +18,8 @@ page_head('Prehrávač', 'app-page');
       <a class="nav-link" href="#favorites" data-nav="favorites"><i class="bi bi-heart"></i> Obľúbené</a>
       <a class="nav-link" href="#recent" data-nav="recent"><i class="bi bi-clock-history"></i> Nedávno hrané</a>
       <a class="nav-link" href="#queue" data-nav="queue"><i class="bi bi-list-ol"></i> Fronta</a>
+      <a class="nav-link" href="#notes" data-nav="notes"><i class="bi bi-journal-richtext"></i> Poznámky</a>
+      <a class="nav-link" href="#visualizer" data-nav="visualizer"><i class="bi bi-soundwave"></i> Vizualizácia</a>
       <a class="nav-link" href="#upload" data-nav="upload"><i class="bi bi-cloud-arrow-up"></i> Nahrať hudbu</a>
     </nav>
     <div class="side-section d-flex justify-content-between align-items-center">
@@ -92,6 +94,7 @@ page_head('Prehrávač', 'app-page');
     </div>
   </div>
   <div class="pb-right d-none d-md-flex">
+    <canvas class="pb-vu vis-vu" data-vis="vu" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -118,15 +121,19 @@ page_head('Prehrávač', 'app-page');
         <button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots-vertical fs-5"></i></button>
         <ul class="dropdown-menu dropdown-menu-end shadow">
           <li><button class="dropdown-item" data-action="np-add-playlist"><i class="bi bi-plus-square"></i> Pridať do playlistu</button></li>
+          <li><button class="dropdown-item" data-action="np-notes"><i class="bi bi-journal-richtext"></i> Poznámky</button></li>
           <li><button class="dropdown-item" data-action="np-edit"><i class="bi bi-pencil"></i> Upraviť údaje</button></li>
           <li><button class="dropdown-item" data-action="np-download"><i class="bi bi-download"></i> Stiahnuť</button></li>
           <li><hr class="dropdown-divider"></li>
           <li><button class="dropdown-item" data-action="sleep-timer"><i class="bi bi-moon-stars"></i> Časovač vypnutia</button></li>
           <li><button class="dropdown-item" data-action="equalizer"><i class="bi bi-sliders"></i> Ekvalizér</button></li>
+          <li><button class="dropdown-item" data-action="go-visualizer"><i class="bi bi-soundwave"></i> Vizualizácia</button></li>
         </ul>
       </div>
     </div>
     <div class="np-cover-wrap"><img class="np-cover" id="np-cover" src="<?= e(base_path()) ?>assets/icons/cover-default.svg" alt=""></div>
+    <canvas class="np-analyzer vis-an" data-vis="spec" data-action="go-visualizer"></canvas>
+    <canvas class="np-vu vis-vu" data-vis="vu"></canvas>
     <div class="np-info">
       <div class="flex-grow-1 overflow-hidden">
         <div class="np-title text-truncate" id="np-title">Nič nehrá</div>
@@ -221,6 +228,51 @@ page_head('Prehrávač', 'app-page');
   </div>
 </div>
 
+<div class="modal fade" id="modal-notes" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable modal-fullscreen-md-down">
+    <div class="modal-content">
+      <div class="modal-header">
+        <img id="note-cover" class="rounded me-3" width="44" height="44" alt="" style="object-fit:cover">
+        <div class="flex-grow-1 overflow-hidden"><h5 class="modal-title text-truncate" id="note-title">Poznámky</h5><div class="small text-body-secondary text-truncate" id="note-sub"></div></div>
+        <button type="button" class="btn-close" data-action="note-close" aria-label="Zavrieť"></button>
+      </div>
+      <div class="note-toolbar" id="note-toolbar">
+        <button type="button" data-cmd="bold" title="Tučné (Ctrl+B)"><i class="bi bi-type-bold"></i></button>
+        <button type="button" data-cmd="italic" title="Kurzíva (Ctrl+I)"><i class="bi bi-type-italic"></i></button>
+        <button type="button" data-cmd="underline" title="Podčiarknuté (Ctrl+U)"><i class="bi bi-type-underline"></i></button>
+        <button type="button" data-cmd="strikeThrough" title="Prečiarknuté"><i class="bi bi-type-strikethrough"></i></button>
+        <span class="sep"></span>
+        <button type="button" data-block="h2" title="Nadpis"><i class="bi bi-type-h2"></i></button>
+        <button type="button" data-block="h3" title="Podnadpis"><i class="bi bi-type-h3"></i></button>
+        <button type="button" data-block="p" title="Odsek"><i class="bi bi-paragraph"></i></button>
+        <button type="button" data-block="blockquote" title="Citát"><i class="bi bi-quote"></i></button>
+        <span class="sep"></span>
+        <button type="button" data-cmd="insertUnorderedList" title="Odrážky"><i class="bi bi-list-ul"></i></button>
+        <button type="button" data-cmd="insertOrderedList" title="Číslovaný zoznam"><i class="bi bi-list-ol"></i></button>
+        <button type="button" data-cmd="hiliteColor" title="Zvýrazniť"><i class="bi bi-highlighter"></i></button>
+        <button type="button" data-cmd="insertHorizontalRule" title="Čiara"><i class="bi bi-hr"></i></button>
+        <span class="sep"></span>
+        <button type="button" data-note="link" title="Odkaz"><i class="bi bi-link-45deg"></i></button>
+        <button type="button" data-note="image" title="Vložiť obrázok"><i class="bi bi-image"></i></button>
+        <button type="button" data-note="time" title="Vložiť aktuálny čas skladby"><i class="bi bi-stopwatch"></i></button>
+        <button type="button" data-cmd="removeFormat" title="Zrušiť formátovanie"><i class="bi bi-eraser"></i></button>
+        <input type="file" id="note-file" accept="image/*" multiple hidden>
+      </div>
+      <div class="modal-body p-0">
+        <div class="note-editor" id="note-editor" contenteditable="true" data-placeholder="Píšte poznámky… text piesne, akordy, spomienky, obrázky (môžete ich aj vložiť cez Ctrl+V alebo pretiahnuť)."></div>
+      </div>
+      <div class="modal-footer justify-content-between">
+        <small class="text-body-secondary" id="note-status"></small>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-outline-danger" data-action="note-delete"><i class="bi bi-trash"></i></button>
+          <button type="button" class="btn btn-primary" data-action="note-save-close">Uložiť a zavrieť</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="drop-overlay" id="drop-overlay"><div><i class="bi bi-cloud-arrow-up"></i><div>Pustite súbory alebo priečinky na nahratie</div></div></div>
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toasts"></div>
 <audio id="audio" preload="metadata"></audio>
 
@@ -228,4 +280,4 @@ page_head('Prehrávač', 'app-page');
   window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;
   window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin']], JSON_UNESCAPED_UNICODE) ?>;
 </script>
-<?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/app.js']); ?>
+<?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/visual.js', 'assets/js/app.js']); ?>

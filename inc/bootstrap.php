@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 define('PLAYER_ROOT', dirname(__DIR__));
 define('PLAYER_STORAGE', PLAYER_ROOT . '/storage');
-define('PLAYER_VERSION', '1.1.0');
+define('PLAYER_VERSION', '1.2.0');
 
 /** Formáty, ktoré prijímame pri uploade. native = väčšina prehliadačov ich prehrá bez konverzie. */
 const PLAYER_FORMATS = [
@@ -293,6 +293,23 @@ function send_security_headers(): void
     header('X-Frame-Options: SAMEORIGIN');
 }
 
+/** Po aktualizácii kódu automaticky doplní nové tabuľky. */
+function player_migrate(): void
+{
+    require_once __DIR__ . '/schema.php';
+    if ((int)setting('schema_version', '0') >= PLAYER_SCHEMA_VERSION) {
+        return;
+    }
+    try {
+        foreach (player_schema(preg_replace('/[^A-Za-z0-9_]/', '', player_config()['db_prefix'])) as $sql) {
+            db()->exec($sql);
+        }
+        set_setting('schema_version', (string)PLAYER_SCHEMA_VERSION);
+    } catch (Throwable $e) {
+        error_log('[player] migrácia zlyhala: ' . $e->getMessage());
+    }
+}
+
 // --- štart ---
 send_security_headers();
 if (!player_installed()) {
@@ -303,4 +320,5 @@ if (!player_installed()) {
     }
 } else {
     player_session_start();
+    player_migrate();
 }

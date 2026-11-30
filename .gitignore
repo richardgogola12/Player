@@ -6,6 +6,8 @@
 /storage/covers/*
 /storage/sessions/*
 /storage/tmp/*
+/storage/backups/*
+/storage/notes/*
 /storage/install.lock
 !/storage/**/.gitkeep
 

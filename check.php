@@ -9,8 +9,8 @@ $root = __DIR__;
 $required = [
     'index.php', 'api.php', 'login.php', 'register.php', 'logout.php', 'stream.php', 'cover.php', 'admin.php',
     'manifest.php', 'sw.js', 'offline.html', '.htaccess',
-    'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/webauthn.php', 'inc/schema.php', 'inc/cleanup.php',
-    'assets/css/app.css', 'assets/js/common.js', 'assets/js/app.js', 'assets/js/auth.js',
+    'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/webauthn.php', 'inc/schema.php', 'inc/cleanup.php', 'inc/updater.php', 'inc/notes.php', 'note_image.php',
+    'assets/css/app.css', 'assets/js/common.js', 'assets/js/app.js', 'assets/js/auth.js', 'assets/js/visual.js',
     'assets/vendor/bootstrap/bootstrap.min.css', 'assets/vendor/bootstrap/bootstrap.bundle.min.js',
     'assets/vendor/bootstrap-icons/bootstrap-icons.min.css', 'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2',
     'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff', 'assets/vendor/jsmediatags/jsmediatags.min.js',
@@ -38,11 +38,13 @@ foreach (['pdo_mysql', 'openssl', 'mbstring', 'fileinfo', 'json', 'session'] as 
     $add('PHP', "Rozšírenie $ext", extension_loaded($ext));
 }
 $add('PHP', 'Rozšírenie gd (obaly)', extension_loaded('gd'), '', true);
+$add('PHP', 'Rozšírenie zip (aktualizácia cez web)', class_exists('ZipArchive'), '', true);
+$add('PHP', 'curl (aktualizácia cez web)', function_exists('curl_init'), '', true);
 $add('PHP', 'upload_max_filesize', true, (string)ini_get('upload_max_filesize'));
 $add('PHP', 'post_max_size', true, (string)ini_get('post_max_size'));
 
 $add('Práva', 'Zápis do priečinka aplikácie', is_writable($root) || is_file($root . '/config.php'), 'kvôli config.php pri inštalácii');
-foreach (['storage', 'storage/music', 'storage/covers', 'storage/sessions', 'storage/tmp'] as $d) {
+foreach (['storage', 'storage/music', 'storage/covers', 'storage/sessions', 'storage/tmp', 'storage/notes', 'storage/backups'] as $d) {
     $add('Práva', "Zápis do $d/", is_dir("$root/$d") && is_writable("$root/$d"), is_dir("$root/$d") ? '' : 'priečinok chýba');
 }
 
@@ -62,7 +64,7 @@ if ($configured) {
         $add('Inštalácia', 'Pripojenie k databáze', true);
         $prefix = preg_replace('/[^A-Za-z0-9_]/', '', $c['db_prefix'] ?? 'player_');
         $tables = $pdo->query("SHOW TABLES LIKE '" . str_replace('_', '\\_', $prefix) . "%'")->fetchAll(PDO::FETCH_COLUMN);
-        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log'] as $t) {
+        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes'] as $t) {
             $add('Inštalácia', "Tabuľka {$prefix}{$t}", in_array($prefix . $t, $tables, true));
         }
     } catch (Throwable $e) {

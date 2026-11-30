@@ -8,10 +8,14 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Knižnica:** skladby, interpreti, albumy, žánre, obľúbené, nedávno hrané, najhranejšie, vyhľadávanie (bez diakritiky), triedenie
 - **Prehrávanie:** fronta (prehrať ako ďalšie, pridať do fronty, presúvanie, uloženie ako playlist), náhodne, opakovanie (všetko/jedna), pretáčanie, hlasitosť, rýchlosť 0,75×–2×, **ekvalizér** s predvoľbami, **časovač vypnutia**, ovládanie zo zamknutej obrazovky a slúchadiel (Media Session), klávesové skratky, zapamätanie si poslednej skladby a pozície
 - **Playlisty:** vytváranie, premenovanie, zmena poradia, mazanie
-- **Upload:** viac súborov naraz aj celý priečinok, drag & drop, automatické načítanie tagov (ID3, Vorbis, MP4) a obalu albumu, úprava údajov a obalu
+- **Upload:** viac súborov naraz aj celé priečinky (výberom aj pretiahnutím, vrátane podpriečinkov), drag & drop kamkoľvek do aplikácie, automatické načítanie tagov (ID3, Vorbis, MP4) a obalu albumu, úprava údajov a obalu
 - **Dizajn:** svetlá, tmavá alebo automatická téma (podľa systému) s prepínačom v hornej lište, mobilné ovládanie (spodná navigácia, celoobrazovkový prehrávač)
+- **VU meter** (LED, plynulý pás, analógové ručičky) a **grafický analyzátor** (stĺpce, LED, zrkadlo, krivka, vlna, kruh, osciloskop) s nastaveniami farieb, počtu pásiem, citlivosti, plynulosti a špičiek, aj na celú obrazovku
+- **Poznámky ku skladbám** s formátovaním (nadpisy, zoznamy, citáty, zvýraznenie, odkazy) a obrázkami (vloženie, Ctrl+V aj pretiahnutie)
+- **Nastavenia vzhľadu:** farba aplikácie, hustota zoznamov, veľkosť písma, obaly, animácie, úvodná obrazovka – ukladajú sa k účtu
+- **Koniec hudby:** zastaviť, opakovať frontu, pokračovať knižnicou, podobnými, náhodnými, obľúbenými alebo nepočúvanými skladbami
 - **PWA:** inštalácia na plochu, offline stránka, cache statických súborov a obalov
-- **Administrácia:** prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
+- **Administrácia:** **aktualizácia cez web z GitHubu so zálohou a obnovou**, prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
 
 ## Podporované formáty
 

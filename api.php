@@ -7,6 +7,7 @@ declare(strict_types=1);
 require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/webauthn.php';
 require __DIR__ . '/inc/library.php';
+require __DIR__ . '/inc/notes.php';
 
 $action = (string)($_GET['action'] ?? '');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -116,7 +117,44 @@ try {
                 'ffmpeg' => ffmpeg_path() !== null,
                 'maxUpload' => upload_limit_bytes(),
                 'offerPasskey' => (bool)sess_get('offer_passkey'),
+                'prefs' => json_decode((string)setting('prefs_' . $uid, '{}'), true) ?: new stdClass(),
             ]);
+
+        case 'prefs_save':
+            need_post($method);
+            $json = json_encode($input['prefs'] ?? [], JSON_UNESCAPED_UNICODE);
+            if ($json === false || strlen($json) > 16000 || !is_array($input['prefs'] ?? null)) {
+                json_out(['error' => 'Neplatné nastavenia.'], 422);
+            }
+            set_setting('prefs_' . $uid, $json);
+            json_out(['ok' => true]);
+
+        case 'note_get':
+            session_write_close();
+            $id = (int)($_GET['id'] ?? 0);
+            own_track($uid, $id);
+            $st = db()->prepare('SELECT content, updated_at FROM ' . t('notes') . ' WHERE track_id = ?');
+            $st->execute([$id]);
+            json_out(['note' => $st->fetch() ?: ['content' => '', 'updated_at' => null]]);
+
+        case 'note_save':
+            need_post($method);
+            session_write_close();
+            $id = (int)($input['id'] ?? 0);
+            own_track($uid, $id);
+            $html = sanitize_note((string)($input['content'] ?? ''), $uid);
+            if ($html === '') {
+                db()->prepare('DELETE FROM ' . t('notes') . ' WHERE track_id = ?')->execute([$id]);
+            } else {
+                db()->prepare('INSERT INTO ' . t('notes') . ' (track_id, user_id, content, updated_at) VALUES (?, ?, ?, NOW())
+                    ON DUPLICATE KEY UPDATE content = VALUES(content), updated_at = NOW()')->execute([$id, $uid, $html]);
+            }
+            json_out(['ok' => true, 'content' => $html, 'has' => $html !== '']);
+
+        case 'note_image':
+            need_post($method);
+            session_write_close();
+            json_out(['url' => save_note_image($uid, $_FILES['image'] ?? [])]);
 
         case 'tracks':
             session_write_close();

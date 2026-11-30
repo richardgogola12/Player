@@ -14,7 +14,8 @@
         init.body = JSON.stringify(data);
       }
     }
-    const res = await fetch(BASE + 'api.php?action=' + encodeURIComponent(action), init);
+    const qs = opts.query ? '&' + new URLSearchParams(opts.query).toString() : '';
+    const res = await fetch(BASE + 'api.php?action=' + encodeURIComponent(action) + qs, init);
     let json = null;
     try { json = await res.json(); } catch (e) { /* ignore */ }
     if (res.status === 401 && !opts.noRedirect) { location.href = BASE + 'login.php'; }

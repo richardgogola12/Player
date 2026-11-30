@@ -4,8 +4,9 @@ declare(strict_types=1);
 require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/layout.php';
 require __DIR__ . '/inc/library.php';
-require __DIR__ . '/inc/schema.php';
+require_once __DIR__ . '/inc/schema.php';
 require __DIR__ . '/inc/cleanup.php';
+require __DIR__ . '/inc/updater.php';
 
 $me = require_login();
 if (!$me['is_admin']) {
@@ -111,6 +112,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('success', 'Nastavenia uložené.');
                 back('settings');
 
+            case 'update_settings':
+                set_setting('update_repo', trim((string)($_POST['repo'] ?? '')) ?: UPDATE_DEFAULT_REPO);
+                set_setting('update_branch', trim((string)($_POST['branch'] ?? '')) ?: UPDATE_DEFAULT_BRANCH);
+                if (!empty($_POST['clear_token'])) {
+                    set_setting('update_token', '');
+                } elseif (trim((string)($_POST['token'] ?? '')) !== '') {
+                    set_setting('update_token', trim((string)$_POST['token']));
+                }
+                flash('success', 'Nastavenia aktualizácie uložené.');
+                back('update');
+
+            case 'update_apply':
+                $r = update_apply();
+                admin_log('update', 'commit ' . substr($r['commit']['sha'], 0, 7) . ', zmenených súborov: ' . $r['changed'] . ', záloha ' . $r['backup']);
+                if ($r['errors']) {
+                    flash('warning', 'Aktualizácia prebehla, ale niektoré súbory sa nepodarilo zapísať (skontrolujte práva): ' . implode(', ', array_slice($r['errors'], 0, 10)));
+                } else {
+                    flash('success', 'Aktualizované na verziu ' . substr($r['commit']['sha'], 0, 7) . ' (' . $r['commit']['message'] . '). Zmenených súborov: ' . $r['changed'] . '. Záloha: ' . $r['backup']);
+                }
+                back('update');
+
+            case 'backup_create':
+                $name = create_backup('rucna');
+                admin_log('backup', $name);
+                flash('success', 'Záloha vytvorená: ' . $name);
+                back('update');
+
+            case 'backup_restore':
+                $r = backup_restore((string)($_POST['name'] ?? ''));
+                admin_log('restore', (string)$_POST['name']);
+                flash($r['errors'] ? 'warning' : 'success', 'Záloha obnovená, zmenených súborov: ' . $r['changed'] . ($r['errors'] ? '. Nezapísané: ' . implode(', ', array_slice($r['errors'], 0, 10)) : ''));
+                back('update');
+
+            case 'backup_delete':
+                $name = basename((string)($_POST['name'] ?? ''));
+                if (preg_match('/^code-[\w-]+\.zip$/', $name)) {
+                    @unlink(backup_dir() . '/' . $name);
+                    admin_log('backup_delete', $name);
+                }
+                flash('success', 'Záloha zmazaná.');
+                back('update');
+
             case 'repair_schema':
                 foreach (player_schema(player_config()['db_prefix']) as $sql) {
                     db()->exec($sql);
@@ -138,7 +181,7 @@ $stats = [
 page_head('Administrácia', 'admin-page');
 $bp = e(base_path());
 $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people', 'Používatelia'], 'tracks' => ['bi-music-note-list', 'Skladby'],
-    'cleanup' => ['bi-stars', 'Upratovanie'], 'settings' => ['bi-gear', 'Nastavenia'], 'log' => ['bi-journal-text', 'Záznam']];
+    'cleanup' => ['bi-stars', 'Upratovanie'], 'update' => ['bi-cloud-download', 'Aktualizácia'], 'settings' => ['bi-gear', 'Nastavenia'], 'log' => ['bi-journal-text', 'Záznam']];
 ?>
 <nav class="navbar sticky-top">
   <div class="container-xl">
@@ -336,6 +379,89 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
       <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="repair_schema">
         <button class="btn btn-outline-secondary btn-pill"><i class="bi bi-wrench"></i> Skontrolovať a doplniť tabuľky</button></form>
     </div></div></div>
+  </div>
+
+<?php elseif ($tab === 'update'): ?>
+  <?php
+    $latest = null; $checkError = null;
+    if (isset($_GET['check'])) {
+        try { $latest = update_check(); } catch (Throwable $ex) { $checkError = $ex->getMessage(); }
+    }
+    $installed = (string)setting('installed_commit', '');
+    $hasToken = trim((string)setting('update_token', '')) !== '';
+  ?>
+  <div class="row g-3">
+    <div class="col-lg-7">
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h5"><i class="bi bi-cloud-download"></i> Aktualizácia z GitHubu</h2>
+        <table class="table table-sm">
+          <tr><th>Verzia aplikácie</th><td><?= PLAYER_VERSION ?></td></tr>
+          <tr><th>Nainštalovaný commit</th><td><?= $installed ? '<code>' . e(substr($installed, 0, 7)) . '</code>' : '<span class="text-body-secondary">neznámy (nahraté ručne)</span>' ?></td></tr>
+          <tr><th>Posledná aktualizácia</th><td><?= e((string)setting('updated_at', '–')) ?></td></tr>
+          <tr><th>Zdroj</th><td><a href="https://github.com/<?= e(update_repo()) ?>" target="_blank" rel="noopener"><?= e(update_repo()) ?></a>, vetva <code><?= e(update_branch()) ?></code></td></tr>
+        </table>
+        <?php if ($checkError): ?>
+          <div class="alert alert-danger"><?= e($checkError) ?></div>
+        <?php elseif ($latest): ?>
+          <?php $same = $installed !== '' && $installed === $latest['sha']; ?>
+          <div class="alert <?= $same ? 'alert-success' : 'alert-info' ?>">
+            Najnovšia verzia: <code><?= e(substr($latest['sha'], 0, 7)) ?></code> – <?= e($latest['message']) ?>
+            <div class="small"><?= e($latest['date']) ?></div>
+            <?= $same ? '<div class="mt-1"><strong>Máte najnovšiu verziu.</strong></div>' : '' ?>
+          </div>
+        <?php endif; ?>
+        <div class="d-flex gap-2 flex-wrap">
+          <a class="btn btn-outline-secondary btn-pill" href="?tab=update&check=1"><i class="bi bi-arrow-repeat"></i> Skontrolovať aktualizácie</a>
+          <form method="post" onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').innerHTML='Aktualizujem…';return confirm('Stiahnuť a nainštalovať najnovšiu verziu? Pred aktualizáciou sa vytvorí záloha.')">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="update_apply">
+            <button class="btn btn-primary btn-pill"><i class="bi bi-download"></i> Aktualizovať teraz</button>
+          </form>
+        </div>
+        <p class="small text-body-secondary mt-3 mb-0">Aktualizácia prepíše len súbory aplikácie. Hudba, obaly, používatelia, playlisty a <code>config.php</code> zostanú nedotknuté. Tabuľky v databáze sa po aktualizácii automaticky doplnia.</p>
+      </div></div>
+
+      <div class="card"><div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h2 class="h5 mb-0"><i class="bi bi-archive"></i> Zálohy kódu</h2>
+          <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="backup_create">
+            <button class="btn btn-sm btn-outline-secondary btn-pill"><i class="bi bi-plus-lg"></i> Vytvoriť zálohu</button></form>
+        </div>
+        <?php $backups = list_backups(); ?>
+        <?php if (!$backups): ?><p class="text-body-secondary small mb-0">Zatiaľ žiadne zálohy.</p><?php endif; ?>
+        <ul class="list-group">
+          <?php foreach ($backups as $b): ?>
+            <li class="list-group-item d-flex justify-content-between align-items-center gap-2 flex-wrap">
+              <span><code class="small"><?= e($b['name']) ?></code><br><small class="text-body-secondary"><?= date('d.m.Y H:i', $b['time']) ?> · <?= format_bytes((float)$b['size']) ?></small></span>
+              <span class="d-flex gap-1">
+                <form method="post" onsubmit="return confirm('Obnoviť túto zálohu kódu? Aktuálny stav sa najprv zálohuje.')"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="backup_restore"><input type="hidden" name="name" value="<?= e($b['name']) ?>">
+                  <button class="btn btn-sm btn-outline-primary"><i class="bi bi-arrow-counterclockwise"></i> Obnoviť</button></form>
+                <form method="post" onsubmit="return confirm('Zmazať zálohu?')"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="backup_delete"><input type="hidden" name="name" value="<?= e($b['name']) ?>">
+                  <button class="btn btn-sm btn-outline-danger" aria-label="Zmazať"><i class="bi bi-trash"></i></button></form>
+              </span>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      </div></div>
+    </div>
+    <div class="col-lg-5">
+      <div class="card"><div class="card-body">
+        <h2 class="h5"><i class="bi bi-gear"></i> Zdroj aktualizácií</h2>
+        <form method="post" class="vstack gap-2">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="update_settings">
+          <label class="small">Repozitár (vlastník/názov)<input class="form-control" name="repo" value="<?= e(update_repo()) ?>"></label>
+          <label class="small">Vetva<input class="form-control" name="branch" value="<?= e(update_branch()) ?>"></label>
+          <label class="small">GitHub token (len pre súkromný repozitár)<input class="form-control" name="token" type="password" autocomplete="off" placeholder="<?= $hasToken ? 'uložený – nechajte prázdne' : 'nepovinné' ?>"></label>
+          <?php if ($hasToken): ?><label class="form-check small"><input class="form-check-input" type="checkbox" name="clear_token" value="1"> Odstrániť uložený token</label><?php endif; ?>
+          <button class="btn btn-outline-primary btn-pill align-self-start">Uložiť</button>
+        </form>
+        <hr>
+        <ul class="small text-body-secondary mb-0">
+          <li>curl: <?= function_exists('curl_init') ? '<span class="text-success">áno</span>' : '<span class="text-warning">nie</span>' ?></li>
+          <li>PHP zip: <?= class_exists('ZipArchive') ? '<span class="text-success">áno</span>' : '<span class="text-danger">nie – aktualizácia nepôjde</span>' ?></li>
+          <li>Zápis do priečinka aplikácie: <?= is_writable(PLAYER_ROOT) ? '<span class="text-success">áno</span>' : '<span class="text-danger">nie</span>' ?></li>
+        </ul>
+      </div></div>
+    </div>
   </div>
 
 <?php elseif ($tab === 'log'): ?>

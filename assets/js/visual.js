@@ -1,0 +1,321 @@
+/* Zvukový engine (Web Audio): ekvalizér, VU meter a spektrálny analyzátor. */
+(function () {
+  'use strict';
+
+  const EQ_BANDS = [60, 230, 910, 3600, 14000];
+
+  const Engine = {
+    audio: null, ctx: null, src: null, filters: [], analyser: null, anL: null, anR: null,
+    built: false,
+    attach(audio) { this.audio = audio; },
+    supported() { return !!(window.AudioContext || window.webkitAudioContext); },
+    /** Vytvorí audio graf (len raz – prvok audio potom ide cez Web Audio). */
+    ensure() {
+      if (!this.built) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC || !this.audio) return false;
+        this.ctx = new AC();
+        this.src = this.ctx.createMediaElementSource(this.audio);
+        let node = this.src;
+        this.filters = EQ_BANDS.map((f, i) => {
+          const b = this.ctx.createBiquadFilter();
+          b.type = i === 0 ? 'lowshelf' : i === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking';
+          b.frequency.value = f; b.Q.value = 1; b.gain.value = 0;
+          node.connect(b); node = b; return b;
+        });
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 4096;
+        node.connect(this.analyser);
+        this.analyser.connect(this.ctx.destination);
+        // mono nahrávky rozšírime na 2 kanály, aby VU meter ukazoval L aj P
+        const up = this.ctx.createGain();
+        up.channelCount = 2; up.channelCountMode = 'explicit'; up.channelInterpretation = 'speakers';
+        node.connect(up);
+        const split = this.ctx.createChannelSplitter(2);
+        up.connect(split);
+        this.anL = this.ctx.createAnalyser(); this.anR = this.ctx.createAnalyser();
+        this.anL.fftSize = this.anR.fftSize = 2048;
+        split.connect(this.anL, 0); split.connect(this.anR, 1);
+        this.built = true;
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
+    }
+  };
+
+  // ------------------------------------------------------------------ farby
+  function cssVar(name, fallback) {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+  const SCHEMES = {
+    accent: { name: 'Farba aplikácie', stops: () => [[0, cssVar('--pl-accent', '#7c5cff')], [1, cssVar('--pl-accent-2', '#22d3ee')]] },
+    classic: { name: 'Klasická (zelená–červená)', stops: () => [[0, '#22c55e'], [0.6, '#a3e635'], [0.78, '#facc15'], [0.92, '#ef4444'], [1, '#ef4444']] },
+    rainbow: { name: 'Dúha', rainbow: true },
+    fire: { name: 'Oheň', stops: () => [[0, '#b91c1c'], [0.45, '#f97316'], [0.8, '#facc15'], [1, '#fef9c3']] },
+    ice: { name: 'Ľad', stops: () => [[0, '#1d4ed8'], [0.5, '#06b6d4'], [1, '#e0f2fe']] },
+    neon: { name: 'Neón', stops: () => [[0, '#7c3aed'], [0.5, '#ec4899'], [1, '#fde047']] },
+    mono: { name: 'Jednofarebná', stops: () => [[0, cssVar('--pl-accent', '#7c5cff')], [1, cssVar('--pl-accent', '#7c5cff')]] },
+    white: { name: 'Biela / čierna', stops: () => { const c = document.documentElement.getAttribute('data-bs-theme') === 'light' ? '#1d1f27' : '#f1f3f7'; return [[0, c], [1, c]]; } }
+  };
+  function gradient(g, scheme, x0, y0, x1, y1) {
+    const sc = SCHEMES[scheme] || SCHEMES.accent;
+    if (sc.rainbow) return null;
+    const gr = g.createLinearGradient(x0, y0, x1, y1);
+    sc.stops().forEach(([o, c]) => gr.addColorStop(o, c));
+    return gr;
+  }
+  const rainbow = (t, a = 1) => `hsla(${Math.round(t * 300)}, 90%, 58%, ${a})`;
+
+  // ------------------------------------------------------------------ dáta
+  let freqBuf = null, timeBuf = null, timeL = null, timeR = null;
+
+  function spectrum(cfg, n) {
+    const an = Engine.analyser;
+    const want = n > 64 ? 8192 : 4096;
+    if (an.fftSize !== want) an.fftSize = want;
+    an.smoothingTimeConstant = Math.min(0.95, Math.max(0, cfg.smooth));
+    an.maxDecibels = -10 - (cfg.sens - 50) * 0.3;
+    an.minDecibels = an.maxDecibels - 75;
+    if (!freqBuf || freqBuf.length !== an.frequencyBinCount) freqBuf = new Uint8Array(an.frequencyBinCount);
+    an.getByteFrequencyData(freqBuf);
+    const rate = Engine.ctx.sampleRate, bins = freqBuf.length, out = new Array(n);
+    const fMin = 30, fMax = Math.min(18000, rate / 2);
+    for (let i = 0; i < n; i++) {
+      let f0, f1;
+      if (cfg.scale === 'linear') { f0 = fMin + (fMax - fMin) * i / n; f1 = fMin + (fMax - fMin) * (i + 1) / n; }
+      else { f0 = fMin * Math.pow(fMax / fMin, i / n); f1 = fMin * Math.pow(fMax / fMin, (i + 1) / n); }
+      let b0 = Math.floor(f0 / (rate / 2) * bins), b1 = Math.max(b0 + 1, Math.ceil(f1 / (rate / 2) * bins));
+      let m = 0;
+      for (let b = b0; b < b1 && b < bins; b++) if (freqBuf[b] > m) m = freqBuf[b];
+      out[i] = m / 255;
+    }
+    return out;
+  }
+
+  function waveform() {
+    const an = Engine.analyser;
+    if (!timeBuf || timeBuf.length !== an.fftSize) timeBuf = new Uint8Array(an.fftSize);
+    an.getByteTimeDomainData(timeBuf);
+    return timeBuf;
+  }
+
+  function channelLevel(an, which) {
+    let buf = which === 'L' ? timeL : timeR;
+    if (!buf || buf.length !== an.fftSize) { buf = new Float32Array(an.fftSize); if (which === 'L') timeL = buf; else timeR = buf; }
+    if (an.getFloatTimeDomainData) an.getFloatTimeDomainData(buf);
+    else { const b = new Uint8Array(an.fftSize); an.getByteTimeDomainData(b); for (let i = 0; i < b.length; i++) buf[i] = (b[i] - 128) / 128; }
+    let sum = 0, peak = 0;
+    for (let i = 0; i < buf.length; i++) { const v = buf[i]; sum += v * v; const a = Math.abs(v); if (a > peak) peak = a; }
+    const rms = Math.sqrt(sum / buf.length);
+    return { rms, peak };
+  }
+
+  // ------------------------------------------------------------------ kreslenie
+  function fit(c) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    return { g: c.getContext('2d'), w, h, dpr };
+  }
+
+  const dbNorm = (lin, range = 48) => { const db = lin > 0 ? 20 * Math.log10(lin) : -100; return Math.max(0, Math.min(1, (db + range) / range)); };
+
+  /** Stav VU metra pre každý canvas (balistika: rýchly nábeh, pomalý pokles, držanie špičky). */
+  function vuState(c) {
+    if (!c._vu) c._vu = { l: 0, r: 0, pl: 0, pr: 0, hl: 0, hr: 0 };
+    return c._vu;
+  }
+
+  function updateVu(c, active) {
+    const s = vuState(c);
+    let l = 0, r = 0, pl = 0, pr = 0;
+    if (active && Engine.built) {
+      const L = channelLevel(Engine.anL, 'L'), R = channelLevel(Engine.anR, 'R');
+      l = dbNorm(L.rms * 1.41); r = dbNorm(R.rms * 1.41); pl = dbNorm(L.peak); pr = dbNorm(R.peak);
+    }
+    const now = performance.now();
+    s.l = l > s.l ? s.l + (l - s.l) * 0.6 : Math.max(l, s.l - 0.02);
+    s.r = r > s.r ? s.r + (r - s.r) * 0.6 : Math.max(r, s.r - 0.02);
+    if (pl >= s.pl) { s.pl = pl; s.hl = now; } else if (now - s.hl > 900) s.pl = Math.max(0, s.pl - 0.012);
+    if (pr >= s.pr) { s.pr = pr; s.hr = now; } else if (now - s.hr > 900) s.pr = Math.max(0, s.pr - 0.012);
+    return s.l > 0.001 || s.r > 0.001 || s.pl > 0.001 || s.pr > 0.001;
+  }
+
+  function drawVu(c, style, scheme) {
+    const { g, w, h, dpr } = fit(c);
+    const s = vuState(c);
+    g.clearRect(0, 0, w, h);
+    const fg = cssVar('--bs-secondary-color', '#888');
+    if (style === 'needle') return drawNeedles(g, w, h, dpr, s, scheme, fg);
+    const label = w > 160 * dpr;
+    const lx = label ? 14 * dpr : 0;
+    const gap = Math.max(2, 3 * dpr), rowH = (h - gap) / 2;
+    const segW = 5 * dpr, segGap = 2 * dpr;
+    [[s.l, s.pl, 'L'], [s.r, s.pr, 'R']].forEach(([v, p, name], k) => {
+      const y = k * (rowH + gap), W = w - lx;
+      if (label) { g.fillStyle = fg; g.font = `${Math.round(Math.min(rowH, 11 * dpr))}px system-ui, sans-serif`; g.textBaseline = 'middle'; g.fillText(name, 0, y + rowH / 2); }
+      g.fillStyle = 'rgba(127,127,127,.18)';
+      g.fillRect(lx, y, W, rowH);
+      const gr = gradient(g, scheme === 'accent' ? 'classic' : scheme, lx, 0, lx + W, 0);
+      if (style === 'led') {
+        const n = Math.floor(W / (segW + segGap));
+        for (let i = 0; i < n; i++) {
+          const t = i / n;
+          if (t > v) break;
+          g.fillStyle = gr || rainbow(t);
+          g.fillRect(lx + i * (segW + segGap), y, segW, rowH);
+        }
+      } else {
+        g.fillStyle = gr || rainbow(v);
+        g.fillRect(lx, y, W * v, rowH);
+      }
+      if (p > 0.01) { g.fillStyle = p > 0.97 ? '#ef4444' : (gr || '#fff'); g.fillRect(lx + W * p - 2 * dpr, y, 2 * dpr, rowH); }
+    });
+  }
+
+  function drawNeedles(g, w, h, dpr, s, scheme, fg) {
+    const half = w / 2;
+    [[s.l, s.pl, 'L'], [s.r, s.pr, 'R']].forEach(([v, p, name], k) => {
+      const cx = half * k + half / 2, cy = h * 0.92, R = Math.min(half * 0.46, h * 0.82);
+      const a0 = Math.PI * 1.2, a1 = Math.PI * 1.8;
+      g.lineWidth = Math.max(1, 2 * dpr);
+      g.strokeStyle = 'rgba(127,127,127,.35)';
+      g.beginPath(); g.arc(cx, cy, R, a0, a1); g.stroke();
+      g.strokeStyle = '#ef4444';
+      g.beginPath(); g.arc(cx, cy, R, a0 + (a1 - a0) * 0.85, a1); g.stroke();
+      for (let i = 0; i <= 10; i++) {
+        const a = a0 + (a1 - a0) * i / 10;
+        g.strokeStyle = i >= 9 ? '#ef4444' : fg;
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * R * 0.88, cy + Math.sin(a) * R * 0.88); g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); g.stroke();
+      }
+      const a = a0 + (a1 - a0) * v;
+      g.strokeStyle = SCHEMES[scheme] && !SCHEMES[scheme].rainbow ? SCHEMES[scheme].stops().slice(-1)[0][1] : cssVar('--pl-accent', '#7c5cff');
+      if (scheme === 'accent' || scheme === 'classic') g.strokeStyle = cssVar('--bs-body-color', '#fff');
+      g.lineWidth = Math.max(1.5, 2.5 * dpr);
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * R * 1.02, cy + Math.sin(a) * R * 1.02); g.stroke();
+      g.fillStyle = fg; g.beginPath(); g.arc(cx, cy, 3 * dpr, 0, Math.PI * 2); g.fill();
+      if (R > 30 * dpr) { g.font = `${Math.round(10 * dpr)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillText(name, cx, cy - R * 0.4); g.textAlign = 'start'; }
+      if (p > 0.97) { g.fillStyle = '#ef4444'; g.beginPath(); g.arc(cx + R * 0.7, cy - R * 0.75, 3 * dpr, 0, Math.PI * 2); g.fill(); }
+    });
+  }
+
+  function drawSpectrum(c, cfg, active) {
+    const { g, w, h, dpr } = fit(c);
+    g.clearRect(0, 0, w, h);
+    const n = Math.max(8, Math.min(256, cfg.bars | 0));
+    if (!c._sp || c._sp.length !== n) { c._sp = new Array(n).fill(0); c._pk = new Array(n).fill(0); }
+    let vals;
+    if (active && Engine.built) vals = spectrum(cfg, n);
+    else vals = c._sp.map(v => Math.max(0, v - 0.04));
+    c._sp = vals;
+    const peaks = c._pk;
+    for (let i = 0; i < n; i++) peaks[i] = vals[i] >= peaks[i] ? vals[i] : Math.max(0, peaks[i] - 0.008);
+    const gr = gradient(g, cfg.colors, 0, h, 0, 0);
+    const gap = cfg.gap ? Math.max(1, Math.round(cfg.gap * dpr)) : 0;
+
+    if (cfg.style === 'wave') {
+      const wv = active && Engine.built ? waveform() : null;
+      g.lineWidth = Math.max(1.5, 2 * dpr);
+      g.strokeStyle = gradient(g, cfg.colors, 0, 0, w, 0) || rainbow(0.5);
+      g.beginPath();
+      const len = wv ? wv.length : 2;
+      for (let i = 0; i < len; i++) {
+        const x = i / (len - 1) * w, y = wv ? (wv[i] / 255) * h : h / 2;
+        i ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+      return vals.some(v => v > 0.001);
+    }
+
+    if (cfg.style === 'circle') {
+      const cx = w / 2, cy = h / 2, r0 = Math.min(w, h) * 0.22, rMax = Math.min(w, h) * 0.48 - r0;
+      g.lineWidth = Math.max(1, (2 * Math.PI * r0 / n) * 0.6);
+      g.lineCap = 'round';
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + i / n * Math.PI * 2, v = vals[i];
+        g.strokeStyle = gr ? (SCHEMES[cfg.colors].stops().map(s => s[1])[Math.min(SCHEMES[cfg.colors].stops().length - 1, Math.floor(v * SCHEMES[cfg.colors].stops().length))]) : rainbow(i / n);
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        g.lineTo(cx + Math.cos(a) * (r0 + 2 + v * rMax), cy + Math.sin(a) * (r0 + 2 + v * rMax)); g.stroke();
+      }
+      g.strokeStyle = 'rgba(127,127,127,.35)'; g.lineWidth = dpr;
+      g.beginPath(); g.arc(cx, cy, r0 - 3 * dpr, 0, Math.PI * 2); g.stroke();
+      return vals.some(v => v > 0.001);
+    }
+
+    if (cfg.style === 'line' || cfg.style === 'area') {
+      g.beginPath();
+      const pts = vals.map((v, i) => [i / (n - 1) * w, h - v * h * 0.96]);
+      g.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+        g.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+      }
+      g.lineTo(w, pts[pts.length - 1][1]);
+      if (cfg.style === 'area') {
+        g.lineTo(w, h); g.lineTo(0, h); g.closePath();
+        g.globalAlpha = 0.85; g.fillStyle = gr || gradient(g, 'neon', 0, h, 0, 0); g.fill(); g.globalAlpha = 1;
+      } else {
+        g.lineWidth = Math.max(1.5, 2.5 * dpr); g.strokeStyle = gradient(g, cfg.colors, 0, 0, w, 0) || gradient(g, 'neon', 0, 0, w, 0); g.stroke();
+      }
+      return vals.some(v => v > 0.001);
+    }
+
+    // stĺpce: bars, led, mirror
+    const bw = (w - gap * (n - 1)) / n;
+    const mirror = cfg.style === 'mirror';
+    const segH = Math.max(3, 4 * dpr), segGap = Math.max(1, 2 * dpr);
+    for (let i = 0; i < n; i++) {
+      const v = vals[i], x = i * (bw + gap);
+      const fill = gr || rainbow(i / n);
+      g.fillStyle = fill;
+      if (mirror) {
+        const bh = v * h * 0.98;
+        g.fillRect(x, (h - bh) / 2, bw, bh);
+        if (cfg.peaks && peaks[i] > 0.01) { const ph = peaks[i] * h * 0.98; g.fillRect(x, (h - ph) / 2 - 2 * dpr, bw, 2 * dpr); g.fillRect(x, (h + ph) / 2, bw, 2 * dpr); }
+      } else if (cfg.style === 'led') {
+        const segs = Math.floor(v * h / (segH + segGap));
+        for (let k = 0; k < segs; k++) g.fillRect(x, h - (k + 1) * (segH + segGap) + segGap, bw, segH);
+        if (cfg.peaks && peaks[i] > 0.01) { const k = Math.floor(peaks[i] * h / (segH + segGap)); g.fillRect(x, h - (k + 1) * (segH + segGap) + segGap, bw, segH); }
+      } else {
+        const bh = v * h;
+        const r = Math.min(bw / 2, 3 * dpr);
+        if (bh > 0.5) {
+          g.beginPath();
+          if (g.roundRect) g.roundRect(x, h - bh, bw, bh, [r, r, 0, 0]); else g.rect(x, h - bh, bw, bh);
+          g.fill();
+        }
+        if (cfg.peaks && peaks[i] > 0.01) g.fillRect(x, h - peaks[i] * h - 3 * dpr, bw, 2 * dpr);
+      }
+    }
+    return vals.some(v => v > 0.001) || peaks.some(v => v > 0.001);
+  }
+
+  // ------------------------------------------------------------------ slučka
+  let raf = 0, getCfg = () => ({}), isPlaying = () => false;
+  function frame() {
+    raf = 0;
+    const playing = isPlaying();
+    const cfg = getCfg();
+    let alive = false;
+    document.querySelectorAll('canvas[data-vis]').forEach(c => {
+      if (!c.offsetParent && c.getClientRects().length === 0) return;
+      if (c.dataset.vis === 'vu') {
+        if (cfg.vu === 'off') return;
+        alive = updateVu(c, playing) || alive;
+        drawVu(c, cfg.vu, cfg.vuColors);
+      } else {
+        const sc = Object.assign({}, cfg.an, c.dataset.bars ? { bars: +c.dataset.bars } : {});
+        alive = drawSpectrum(c, sc, playing) || alive;
+      }
+    });
+    if (playing || alive) raf = requestAnimationFrame(frame);
+  }
+  function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
+
+  window.PlayerAudio = {
+    Engine, EQ_BANDS, SCHEMES, kick,
+    configure(cfgFn, playingFn) { getCfg = cfgFn; isPlaying = playingFn; }
+  };
+})();
