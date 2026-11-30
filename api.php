@@ -9,6 +9,7 @@ require __DIR__ . '/inc/webauthn.php';
 require __DIR__ . '/inc/library.php';
 require __DIR__ . '/inc/notes.php';
 require __DIR__ . '/inc/share.php';
+require __DIR__ . '/inc/covers.php';
 
 $action = (string)($_GET['action'] ?? '');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -297,6 +298,101 @@ try {
                 }
             }
             json_out(['track' => get_track($uid, $id)]);
+
+        case 'tracks_bulk':
+            need_post($method);
+            $ids = $input['ids'] ?? [];
+            if (is_string($ids)) {
+                $ids = json_decode($ids, true) ?: [];
+            }
+            $ids = array_values(array_unique(array_filter(array_map('intval', (array)$ids))));
+            if (!$ids || count($ids) > 5000) {
+                throw new HttpError('Vyberte skladby.', 422);
+            }
+            $sets = [];
+            $vals = [];
+            foreach (['artist' => 255, 'album' => 255, 'genre' => 100] as $k => $max) {
+                if (array_key_exists($k, $input) && $input[$k] !== null && (string)$input[$k] !== '__keep') {
+                    $sets[] = "$k = ?";
+                    $vals[] = in_str($input, $k, $max);
+                }
+            }
+            if (array_key_exists('year', $input) && (string)$input['year'] !== '__keep') {
+                $y = (int)$input['year'];
+                $sets[] = 'year = ?';
+                $vals[] = $y > 0 && $y < 3000 ? $y : null;
+            }
+            $cover = null;
+            if (!empty($_FILES['cover']['tmp_name'])) {
+                $cover = save_cover_upload($_FILES['cover']);
+                if (!$cover) {
+                    throw new HttpError('Obrázok obalu sa nepodarilo načítať.', 422);
+                }
+            } elseif (!empty($input['cover_url'])) {
+                $cover = cover_download((string)$input['cover_url']);
+            }
+            $n = 0;
+            $pdo = db();
+            $pdo->beginTransaction();
+            try {
+                foreach (array_chunk($ids, 500) as $chunk) {
+                    $ph = implode(',', array_fill(0, count($chunk), '?'));
+                    if ($sets) {
+                        $st = $pdo->prepare('UPDATE ' . t('tracks') . ' SET ' . implode(', ', $sets) . " WHERE user_id = ? AND id IN ($ph)");
+                        $st->execute(array_merge($vals, [$uid], $chunk));
+                    }
+                    $st = $pdo->prepare('SELECT COUNT(*) FROM ' . t('tracks') . " WHERE user_id = ? AND id IN ($ph)");
+                    $st->execute(array_merge([$uid], $chunk));
+                    $n += (int)$st->fetchColumn();
+                }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
+            }
+            if ($cover) {
+                set_tracks_cover($uid, $ids, $cover);
+            }
+            $tracks = [];
+            foreach ($ids as $id) {
+                try {
+                    $tracks[] = get_track($uid, $id);
+                } catch (Throwable $e) {
+                    // cudzia / zmazaná skladba
+                }
+            }
+            json_out(['updated' => $n, 'tracks' => $tracks]);
+
+        case 'cover_search':
+            $artist = in_str($input ?: $_GET, 'artist', 120);
+            $album = in_str($input ?: $_GET, 'album', 160);
+            if ($artist === '' && $album === '') {
+                throw new HttpError('Zadajte interpreta alebo album.', 422);
+            }
+            $now = time();
+            $hits = array_filter((array)sess_get('cover_search', []), fn($t) => $t > $now - 60);
+            if (count($hits) >= 20) {
+                throw new HttpError('Príliš veľa hľadaní, skúste o chvíľu.', 429);
+            }
+            $hits[] = $now;
+            sess_set('cover_search', array_values($hits));
+            session_write_close();
+            json_out(['results' => cover_search($artist, $album)]);
+
+        case 'cover_preview':
+            session_write_close();
+            $url = (string)($_GET['url'] ?? '');
+            [$code, $body] = cover_http($url, 3_000_000);
+            $info = $code === 200 ? @getimagesizefromstring($body) : false;
+            if (!$info || !in_array($info['mime'], ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+                http_response_code(404);
+                exit;
+            }
+            header('Content-Type: ' . $info['mime']);
+            header('Cache-Control: private, max-age=86400');
+            header('X-Content-Type-Options: nosniff');
+            echo $body;
+            exit;
 
         case 'track_delete':
             need_post($method);

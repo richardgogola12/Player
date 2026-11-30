@@ -1150,6 +1150,111 @@
     $$('[data-sh-del]', box).forEach(b => b.onclick = async () => { await P.api('share_delete', { token: b.dataset.shDel }, { noQueue: true }); loadShares(view); });
   }
 
+  // ------------------------------------------------------------------ hromadná úprava značiek a hľadanie obalov
+  function bulkEdit(list, { search = false } = {}) {
+    list = list.filter(Boolean);
+    if (!list.length) { P.toast('Žiadne skladby na úpravu', 'warning'); return; }
+    const same = (k) => { const v = [...new Set(list.map(t => t[k] || ''))]; return v.length === 1 ? v[0] : null; };
+    const fields = [['artist', 'Interpret', 'dl-artists'], ['album', 'Album', 'dl-albums'], ['genre', 'Žáner', 'dl-genres'], ['year', 'Rok', '']];
+    const uniq = (k) => [...new Set(S.tracks.map(x => x[k]).filter(Boolean))].sort().slice(0, 500).map(v => `<option value="${esc(v)}">`).join('');
+    $('#dl-artists').innerHTML = uniq('artist'); $('#dl-albums').innerHTML = uniq('album'); $('#dl-genres').innerHTML = uniq('genre');
+    const firstCover = list.find(t => t.cover);
+    const html = `<div class="bulk-ed">
+      <div class="row g-2">${fields.map(([k, l, dl]) => {
+        const v = same(k);
+        return `<div class="col-6"><label class="small w-100"><span class="d-flex align-items-center gap-1"><input class="form-check-input mt-0" type="checkbox" data-bk-on="${k}"> ${l}</span>
+          <input class="form-control form-control-sm" data-bk="${k}" ${dl ? `list="${dl}"` : 'type="number" min="0" max="2999" inputmode="numeric"'} value="${esc(v === null ? '' : String(v))}" placeholder="${v === null ? '(rôzne – ponechať)' : ''}"></label></div>`;
+      }).join('')}</div>
+      <div class="small text-body-secondary mt-1">Zmenia sa len zaškrtnuté polia. Prázdne zaškrtnuté pole hodnotu vymaže.</div>
+      <div class="bulk-cover d-flex gap-2 align-items-center mt-3">
+        <img id="bk-cover" class="bk-cover" src="${esc(coverUrl(firstCover))}" alt="">
+        <div class="flex-grow-1"><div class="fw-semibold small mb-1">Obal</div>
+          <div class="d-flex flex-wrap gap-1">
+            <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" id="bk-find"><i class="bi bi-search"></i> Nájsť na internete</button>
+            <label class="btn btn-sm btn-outline-secondary btn-pill mb-0"><i class="bi bi-image"></i> Nahrať obrázok<input type="file" accept="image/*" id="bk-file" hidden></label>
+            <button type="button" class="btn btn-sm btn-link d-none" id="bk-cover-reset">Ponechať pôvodné</button>
+          </div></div></div>
+      <div id="bk-results" class="bk-results mt-2"></div>
+      <details class="mt-3"${list.length <= 30 ? ' open' : ''}><summary class="small">Skladby (<span id="bk-n">${list.length}</span> z ${list.length})</summary>
+        <div class="d-flex gap-2 small my-1"><button type="button" class="btn btn-link btn-sm p-0" data-bk-all="1">Označiť všetky</button><button type="button" class="btn btn-link btn-sm p-0" data-bk-all="0">Zrušiť označenie</button></div>
+        <div class="bk-list">${list.map(t => `<label class="d-flex gap-2 align-items-center small py-1"><input class="form-check-input mt-0" type="checkbox" data-bk-id="${t.id}" checked>
+          <span class="text-truncate">${esc(t.title)}${t.artist ? `<span class="text-body-secondary"> · ${esc(t.artist)}</span>` : ''}${t.album ? `<span class="text-body-secondary"> · ${esc(t.album)}</span>` : ''}</span></label>`).join('')}</div></details>
+      <button type="button" class="btn btn-primary w-100 mt-3" id="bk-save">Uložiť zmeny</button></div>`;
+    $('#modal-dialog .modal-dialog').classList.add('modal-lg');
+    dialog({ title: list.length === 1 ? '🖼️ Obal a údaje skladby' : `✏️ Hromadná úprava (${list.length})`, html });
+    const box = $('#dlg-text');
+    $('#modal-dialog').addEventListener('hidden.bs.modal', () => { box.onclick = box.oninput = box.onchange = null; $('#modal-dialog .modal-dialog').classList.remove('modal-lg'); }, { once: true });
+    let coverFile = null, coverUrlPick = null, found = [];
+    const ids = () => $$('[data-bk-id]', box).filter(c => c.checked).map(c => +c.dataset.bkId);
+    const resetCover = () => { coverFile = null; coverUrlPick = null; $('#bk-cover').src = coverUrl(firstCover); $('#bk-cover-reset').classList.add('d-none'); $$('.bk-res', box).forEach(x => x.classList.remove('active')); };
+    const doSearch = async () => {
+      const artist = ($('[data-bk="artist"]', box).value || same('artist') || '').trim();
+      const album = ($('[data-bk="album"]', box).value || same('album') || '').trim();
+      const res = $('#bk-results');
+      if (!artist && !album) { res.innerHTML = '<div class="small text-body-secondary">Vyplňte interpreta alebo album, podľa ktorých sa má obal hľadať.</div>'; return; }
+      res.innerHTML = '<div class="small text-body-secondary"><span class="spinner-border spinner-border-sm"></span> Hľadám obaly…</div>';
+      try {
+        const r = await P.api('cover_search', { artist, album }, { noQueue: true });
+        found = r.results || [];
+        res.innerHTML = found.length
+          ? '<div class="bk-grid">' + found.map((x, i) => `<button type="button" class="bk-res" data-bk-res="${i}" title="${esc([x.artist, x.title, x.year].filter(Boolean).join(' · '))}">
+              <img loading="lazy" src="api.php?action=cover_preview&url=${encodeURIComponent(x.thumb)}" alt=""><span class="text-truncate">${esc(x.title)}</span><small class="text-truncate">${esc([x.artist, x.year].filter(Boolean).join(' · '))}</small></button>`).join('') + '</div><div class="small text-body-secondary mt-1">Zdroj: iTunes Search a MusicBrainz / Cover Art Archive.</div>'
+          : '<div class="small text-body-secondary">Nič sa nenašlo. Skúste upraviť názov albumu alebo interpreta.</div>';
+      } catch (err) { res.innerHTML = `<div class="small text-danger">${esc(err.message)}</div>`; }
+    };
+    box.onclick = async (e) => {
+      if (e.target.closest('#bk-find')) { doSearch(); return; }
+      if (e.target.closest('#bk-cover-reset')) { resetCover(); return; }
+      const all = e.target.closest('[data-bk-all]');
+      if (all) { $$('[data-bk-id]', box).forEach(c => { c.checked = all.dataset.bkAll === '1'; }); $('#bk-n').textContent = ids().length; return; }
+      const r = e.target.closest('[data-bk-res]');
+      if (r) {
+        const x = found[+r.dataset.bkRes];
+        coverUrlPick = x.url; coverFile = null;
+        $$('.bk-res', box).forEach(b => b.classList.toggle('active', b === r));
+        $('#bk-cover').src = 'api.php?action=cover_preview&url=' + encodeURIComponent(x.thumb);
+        $('#bk-cover-reset').classList.remove('d-none');
+        const yr = $('[data-bk="year"]', box);
+        if (x.year && !yr.value) { yr.value = x.year; $('[data-bk-on="year"]', box).checked = true; }
+        const gn = $('[data-bk="genre"]', box);
+        if (x.genre && !gn.value && same('genre') === '') { gn.value = x.genre; $('[data-bk-on="genre"]', box).checked = true; }
+        return;
+      }
+      if (e.target.closest('#bk-save')) {
+        const sel = ids();
+        if (!sel.length) { P.toast('Nie je označená žiadna skladba', 'warning'); return; }
+        const data = {};
+        fields.forEach(([k]) => { if ($(`[data-bk-on="${k}"]`, box).checked) data[k] = $(`[data-bk="${k}"]`, box).value.trim(); });
+        if (coverUrlPick) data.cover_url = coverUrlPick;
+        if (!Object.keys(data).length && !coverFile) { P.toast('Nie je čo uložiť – zaškrtnite pole alebo vyberte obal', 'warning'); return; }
+        let body = { ids: sel, ...data };
+        if (coverFile) { body = new FormData(); body.append('ids', JSON.stringify(sel)); Object.entries(data).forEach(([k, v]) => body.append(k, v)); body.append('cover', coverFile); }
+        const btn = e.target.closest('#bk-save'); btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Ukladám…';
+        try {
+          const r2 = await P.api('tracks_bulk', body, { noQueue: true });
+          (r2.tracks || []).forEach(tr => { const t = T(tr.id); if (t) Object.assign(t, tr); });
+          dlgModal().hide();
+          if (current()) updateNowPlaying();
+          render(); P.toast(`Upravené: ${r2.updated} ${plural(r2.updated, 'skladba', 'skladby', 'skladieb')}`);
+        } catch (err) { P.toast(err.message, 'danger'); btn.disabled = false; btn.textContent = 'Uložiť zmeny'; }
+      }
+    };
+    box.oninput = (e) => {
+      const k = e.target.dataset && e.target.dataset.bk;
+      if (k) $(`[data-bk-on="${k}"]`, box).checked = true;
+    };
+    box.onchange = (e) => {
+      if (e.target.id === 'bk-file' && e.target.files[0]) {
+        coverFile = e.target.files[0]; coverUrlPick = null;
+        $('#bk-cover').src = URL.createObjectURL(coverFile);
+        $('#bk-cover-reset').classList.remove('d-none');
+        $$('.bk-res', box).forEach(x => x.classList.remove('active'));
+      }
+      if (e.target.dataset && e.target.dataset.bkId) $('#bk-n').textContent = ids().length;
+    };
+    if (search) doSearch();
+  }
+
   // ------------------------------------------------------------------ kontextové menu skladby
   const ctxMenu = document.createElement('div');
   ctxMenu.className = 'ctx-menu dropdown-menu shadow';
@@ -1171,6 +1276,7 @@
       ['lyrics', 'bi-music-note-list', ctxTrack.lyrics ? 'Upraviť text piesne' : 'Pridať text piesne'],
       ['offline', OFF.has(ctxTrack.id) ? 'bi-cloud-minus' : 'bi-cloud-arrow-down', OFF.has(ctxTrack.id) ? 'Odstrániť z offline' : 'Uložiť offline'],
       ['edit', 'bi-pencil', 'Upraviť údaje'],
+      ['cover', 'bi-image', 'Nájsť obal'],
       ['share', 'bi-share', 'Zdieľať odkazom'],
       ['download', 'bi-download', 'Stiahnuť'],
       ['-'],
@@ -1210,6 +1316,7 @@
       case 'artist': location.hash = '#artist/' + encodeURIComponent(t.artist || ''); break;
       case 'album': location.hash = '#album/' + encodeURIComponent(albumKey(t)); break;
       case 'edit': editTrack(t); break;
+      case 'cover': bulkEdit([t], { search: true }); break;
       case 'notes': openNotes(t); break;
       case 'note-view': openNoteView(t); break;
       case 'lyrics': openLyrics(t); break;
@@ -1506,7 +1613,8 @@
   }
   const playBtns = (extra = '') => `<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať</button>
     <button class="btn btn-outline-secondary btn-pill offline-btn" data-action="offline-list" title="Uložiť do zariadenia na počúvanie bez internetu"><i class="bi bi-cloud-arrow-down"></i> Offline</button>
-    <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>${extra}`;
+    <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>${extra}
+    <button class="btn btn-outline-secondary btn-pill btn-icon-pill" data-action="bulk-edit" title="Hromadne upraviť údaje a obal skladieb v zozname" aria-label="Hromadná úprava"><i class="bi bi-pencil-square"></i></button>`;
   const summary = (list) => `${list.length} ${plural(list.length, 'skladba', 'skladby', 'skladieb')} · ${fmtLong(list.reduce((a, t) => a + (t.duration || 0), 0))}`;
 
   function gridHtml(items) {
@@ -1615,7 +1723,8 @@
       viewTitle = a.name; currentList = a.tracks;
       view.innerHTML = headerHtml({ kicker: 'Album', title: a.name, cover: coverUrl(a.cover),
         sub: `${a.artist ? `<a href="#artist/${encodeURIComponent(a.artist)}">${esc(a.artist)}</a> · ` : ''}${a.year ? a.year + ' · ' : ''}${summary(a.tracks)}`,
-        actions: playBtns(`<button class="btn btn-outline-secondary btn-pill" data-action="add-all-playlist"><i class="bi bi-plus-square"></i> Do playlistu</button>`) })
+        actions: playBtns(`<button class="btn btn-outline-secondary btn-pill" data-action="add-all-playlist"><i class="bi bi-plus-square"></i> Do playlistu</button>
+          <button class="btn btn-outline-secondary btn-pill" data-action="album-cover"><i class="bi bi-image"></i> ${a.cover && a.cover.cover ? 'Zmeniť obal' : 'Nájsť obal'}</button>`) })
         + '<div id="list"></div>';
       trackList($('#list', view), a.tracks, { context: a.name, numbers: 'track' });
     },
@@ -2940,6 +3049,8 @@
           playList(ids, Math.floor(Math.random() * ids.length), viewTitle); break;
         }
         case 'add-all-playlist': pickPlaylist(visibleTrackIds()); break;
+        case 'bulk-edit': bulkEdit(currentList.slice()); break;
+        case 'album-cover': bulkEdit(currentList.slice(), { search: true }); break;
         case 'new-playlist': newPlaylist(); break;
         case 'pl-rename': {
           const pl = S.playlists.find(p => p.id === +a.dataset.id);

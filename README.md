@@ -14,6 +14,12 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Poznámky ku skladbám** s formátovaním (nadpisy, zoznamy, citáty, zvýraznenie, odkazy) a obrázkami (vloženie, Ctrl+V aj pretiahnutie)
 - **Nastavenia vzhľadu:** farba aplikácie, hustota zoznamov, veľkosť písma, obaly, animácie, úvodná obrazovka – ukladajú sa k účtu
 - **Koniec hudby:** zastaviť, opakovať frontu, pokračovať knižnicou, podobnými, náhodnými, obľúbenými alebo nepočúvanými skladbami
+- **Prehrávanie bez prestávok:** prelínanie skladieb (crossfade), prechod bez medzier (gapless), vyrovnanie hlasitosti (ReplayGain – hlasitosť sa zmeria v prehliadači a uloží k skladbe)
+- **Texty piesní:** synchronizované (.lrc) aj obyčajné, zobrazenie počas prehrávania, editor so synchronizáciou ťuknutím, načítanie z .lrc súboru a ID3 tagov pri nahrávaní
+- **Inteligentné playlisty:** plnia sa samy podľa pravidiel (žáner, rok, počet prehratí, naposledy hrané, obľúbené…)
+- **Štatistiky:** počúvanosť po dňoch, hodinách a dňoch v týždni, top skladby, interpreti a albumy
+- **Zdieľanie odkazom:** verejný odkaz na skladbu alebo playlist (voliteľne so sťahovaním a dátumom platnosti), kedykoľvek zrušiteľný
+- **Hromadná úprava:** interpret, album, žáner a rok naraz pre celý album, playlist alebo výber; **vyhľadanie obalu** na internete (iTunes, MusicBrainz / Cover Art Archive)
 - **PWA:** inštalácia na plochu, offline stránka, cache statických súborov a obalov
 - **Administrácia:** **aktualizácia cez web z GitHubu so zálohou a obnovou**, prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
 
