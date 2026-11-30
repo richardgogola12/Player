@@ -47,7 +47,10 @@
         this.analyser = this.ctx.createAnalyser();
         this.analyser.fftSize = 4096;
         node.connect(this.analyser);
-        this.analyser.connect(this.ctx.destination);
+        // výstup do reproduktorov – pri prehrávaní cez Chromecast/AirPlay sa stíši, vizualizácia beží ďalej
+        this.out = this.ctx.createGain();
+        this.analyser.connect(this.out);
+        this.out.connect(this.ctx.destination);
         // mono nahrávky rozšírime na 2 kanály, aby VU meter ukazoval L aj P
         const up = this.ctx.createGain();
         up.channelCount = 2; up.channelCountMode = 'explicit'; up.channelInterpretation = 'speakers';

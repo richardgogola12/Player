@@ -697,7 +697,7 @@
   audio.addEventListener('pause', () => { setTimeout(() => { if (XF.on && audio.paused) xfadeStop(); }, 300); });
   audio.addEventListener('timeupdate', () => {
     const d = audio.duration, t = current();
-    if (audio.paused || !t || !isFinite(d) || d <= 0) return;
+    if (audio.paused || !t || !isFinite(d) || d <= 0 || CAST.on) return;
     const left = (d - audio.currentTime) / (audio.playbackRate || 1);
     const xf = +S.prefs.xfade || 0;
     // načítať ďalšiu skladbu dopredu, aby prechod nemal medzeru
@@ -715,6 +715,108 @@
       setTimeout(() => { const c = current(); if (c && c.id === id && !audio.paused && !audio.ended) next(true); }, Math.max(0, left * 1000 - 40));
     }
   });
+
+  // ------------------------------------------------------------------ Chromecast / AirPlay (Remote Playback API)
+  /**
+   * Hlavný prvok audio ide cez Web Audio (ekvalizér, vizualizácia), a taký prehliadače na iné zariadenie neposielajú.
+   * Preto má cast vlastný prvok, ktorý dostane dočasný podpísaný odkaz na skladbu (zariadenie si ju stiahne samo).
+   * Lokálny prehrávač počas castu beží potichu a riadi frontu, čas a ovládanie; cast prvok ho zrkadlí.
+   */
+  const CAST = { el: null, on: false, avail: false, kind: '', forId: 0, syncing: false, localMuted: false, watched: false };
+  (() => {
+    const el = document.createElement('audio');
+    const airplay = !!window.WebKitPlaybackTargetAvailabilityEvent;
+    if (!airplay && !('remote' in el)) return;
+    el.preload = 'none'; el.setAttribute('x-webkit-airplay', 'allow');
+    CAST.el = el; CAST.kind = airplay ? 'airplay' : 'remote';
+    if (airplay) {
+      el.addEventListener('webkitplaybacktargetavailabilitychanged', (e) => { CAST.avail = e.availability === 'available'; castUi(); });
+      el.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => { if (el.webkitCurrentPlaybackTargetIsWireless) castStart(); else castStop(); });
+    } else {
+      el.remote.onconnecting = () => castUi('connecting');
+      el.remote.onconnect = () => castStart();
+      el.remote.ondisconnect = () => castStop();
+    }
+    el.addEventListener('timeupdate', () => {
+      if (!CAST.on || audio.seeking || el.paused) return;
+      if (Math.abs(audio.currentTime - el.currentTime) > 1.5) { CAST.syncing = true; audio.currentTime = el.currentTime; setTimeout(() => { CAST.syncing = false; }, 400); }
+    });
+    el.addEventListener('error', () => { if (CAST.on && el.src) P.toast('Zariadenie nevie prehrať túto skladbu (formát alebo sieť).', 'warning', 5000); });
+  })();
+  function castUi(state) {
+    const show = !!CAST.el && (CAST.avail || CAST.on);
+    ['#btn-cast', '#np-cast'].forEach(sel => {
+      const b = $(sel); if (!b) return;
+      b.classList.toggle('d-none', !show);
+      b.classList.toggle('active', CAST.on);
+      b.classList.toggle('connecting', state === 'connecting');
+      b.innerHTML = `<i class="bi ${CAST.on ? 'bi-cast text-primary' : 'bi-cast'}"></i>${sel === '#np-cast' ? (CAST.on ? ' Prehráva sa na zariadení' : ' Prehrať na zariadení') : ''}`;
+      b.title = CAST.on ? 'Prehráva sa na inom zariadení – kliknutím odpojíte' : (CAST.kind === 'airplay' ? 'Prehrať cez AirPlay' : 'Prehrať na Chromecast / inom zariadení');
+    });
+    document.body.classList.toggle('casting', CAST.on);
+  }
+  async function castPrepare(t) {
+    if (!CAST.el || !t || CAST.forId === t.id || !navigator.onLine) return;
+    CAST.forId = t.id;
+    try {
+      const r = await P.api('cast_url', { id: t.id }, { noQueue: true, noReauth: true });
+      if (CAST.forId !== t.id) return;
+      CAST.el.src = r.url;
+      if (!CAST.watched && CAST.kind === 'remote') {
+        CAST.watched = true;
+        CAST.el.remote.watchAvailability(a => { CAST.avail = a; castUi(); })
+          .catch(() => { CAST.avail = true; castUi(); }); // prehliadač nevie sledovať dostupnosť – tlačidlo necháme
+      }
+      if (CAST.on) { CAST.el.playbackRate = audio.playbackRate; if (!audio.paused) CAST.el.play().catch(() => {}); }
+    } catch (e) { CAST.forId = 0; if (CAST.on) P.toast('Skladbu sa nepodarilo poslať do zariadenia: ' + e.message, 'warning'); }
+  }
+  function castLocalSilence(on) {
+    if (Engine && (on ? Engine.ensure() : Engine.built) && Engine.out) { Engine.ramp(Engine.out, on ? 0 : 1, 0.15); return; }
+    if (on && !audio.muted) { audio.muted = true; CAST.localMuted = true; }
+    if (!on && CAST.localMuted) { audio.muted = false; CAST.localMuted = false; }
+  }
+  function castStart() {
+    if (CAST.on) return;
+    CAST.on = true;
+    if (XF.on) xfadeStop();
+    castLocalSilence(true);
+    const el = CAST.el;
+    const syncTime = () => { try { el.currentTime = audio.currentTime || 0; } catch (e) { /* ignore */ } };
+    if (el.readyState > 0) syncTime(); else el.addEventListener('loadedmetadata', syncTime, { once: true });
+    el.playbackRate = audio.playbackRate;
+    if (!audio.paused) el.play().catch(() => {});
+    castUi(); updateButtons();
+    P.toast(CAST.kind === 'airplay' ? 'Prehráva sa cez AirPlay' : 'Prehráva sa na pripojenom zariadení', 'success');
+  }
+  function castStop() {
+    if (!CAST.on) return;
+    CAST.on = false;
+    const t = CAST.el.currentTime;
+    CAST.el.pause();
+    if (!audio.paused) audio.pause();
+    if (t > 0 && isFinite(t)) audio.currentTime = t;
+    castLocalSilence(false);
+    castUi(); updateButtons();
+    P.toast('Zariadenie odpojené – pokračujte tlačidlom Prehrať');
+  }
+  async function castPrompt() {
+    const el = CAST.el;
+    if (!el) { P.toast('Tento prehliadač neumožňuje posielať zvuk do iných zariadení.', 'warning'); return; }
+    if (!el.src) { P.toast('Najprv spustite skladbu', 'warning'); castPrepare(current()); return; }
+    try {
+      if (CAST.kind === 'airplay') el.webkitShowPlaybackTargetPicker();
+      else await el.remote.prompt();
+    } catch (e) {
+      const m = { NotFoundError: 'Nenašlo sa žiadne zariadenie v sieti (Chromecast musí byť v rovnakej Wi-Fi).', NotSupportedError: 'Tento prehliadač alebo zariadenie cast nepodporuje.', NotAllowedError: '' }[e.name];
+      if (m !== '') P.toast(m || ('Cast zlyhal: ' + e.message), 'warning', 6000);
+    }
+  }
+  window.PlayerCast = { state: CAST, start: castStart, stop: castStop };
+  audio.addEventListener('loadstart', () => castPrepare(current()));
+  audio.addEventListener('play', () => { if (CAST.on) CAST.el.play().catch(() => {}); });
+  audio.addEventListener('pause', () => { if (CAST.on && !audio.ended) CAST.el.pause(); });
+  audio.addEventListener('seeked', () => { if (CAST.on && !CAST.syncing && Math.abs(CAST.el.currentTime - audio.currentTime) > 1) CAST.el.currentTime = audio.currentTime; });
+  audio.addEventListener('ratechange', () => { if (CAST.el) CAST.el.playbackRate = audio.playbackRate; });
 
   /** Vyrovnanie hlasitosti: každá skladba má zmeranú hlasitosť, prehrávač ju zosilní/stíši na rovnakú úroveň. */
   const dbToGain = (db) => Math.pow(10, db / 20);
@@ -3062,6 +3164,7 @@
         case 'prev': prev(); break;
         case 'shuffle': setShuffle(!S.shuffle); break;
         case 'repeat': cycleRepeat(); break;
+        case 'cast': castPrompt(); break;
         case 'mute': audio.muted = !audio.muted; if (!audio.muted && audio.volume === 0) audio.volume = 0.5; saveState(); break;
         case 'fav-current': toggleFav(current()); break;
         case 'open-now-playing': if (!e.target.closest('button')) openNowPlaying(); break;

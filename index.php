@@ -121,6 +121,7 @@ page_head('Prehrávač', 'app-page');
   </div>
   <div class="pb-right d-none d-md-flex">
     <canvas class="pb-vu vis-vu" data-vis="vu" data-orient="v" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
+    <button class="btn btn-icon d-none" data-action="cast" id="btn-cast" title="Prehrať na inom zariadení"><i class="bi bi-cast"></i></button>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -189,6 +190,7 @@ page_head('Prehrávač', 'app-page');
       </div>
       <button class="btn btn-sm btn-pill" data-action="go-queue"><i class="bi bi-list-ol"></i> Fronta</button>
     </div>
+    <div class="text-center mt-2"><button class="btn btn-sm btn-pill d-none" data-action="cast" id="np-cast"><i class="bi bi-cast"></i> Prehrať na zariadení</button></div>
     <div class="small text-center opacity-75 mt-2" id="np-sleep"></div>
   </div>
 </div>

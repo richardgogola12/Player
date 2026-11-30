@@ -631,3 +631,6 @@ body.is-dragging, body.is-dragging * { user-select: none !important; -webkit-use
 .bk-res span { font-size: .8rem; font-weight: 600; } .bk-res small { font-size: .72rem; opacity: .7; }
 .bk-list { max-height: 220px; overflow-y: auto; }
 .btn-icon-pill { padding-left: .7rem; padding-right: .7rem; }
+#btn-cast.active, #np-cast.active { color: var(--bs-primary); }
+#btn-cast.connecting i, #np-cast.connecting i { animation: castPulse 1s ease-in-out infinite; }
+@keyframes castPulse { 50% { opacity: .3; } }

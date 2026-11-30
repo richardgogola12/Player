@@ -21,6 +21,7 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Zdieľanie odkazom:** verejný odkaz na skladbu alebo playlist (voliteľne so sťahovaním a dátumom platnosti), kedykoľvek zrušiteľný
 - **Hromadná úprava:** interpret, album, žáner a rok naraz pre celý album, playlist alebo výber; **vyhľadanie obalu** na internete (iTunes, MusicBrainz / Cover Art Archive)
 - **Export a záloha:** stiahnutie vlastných údajov (JSON) a ich obnova, stiahnutie hudby ako ZIP (celá knižnica po interpretoch/albumoch, playlist alebo album) aj s playlistami .m3u8; admin si stiahne SQL zálohu databázy
+- **Chromecast / AirPlay:** tlačidlo <i>cast</i> v prehrávači (zobrazí sa, len keď prehliadač nájde zariadenie) – pozri obmedzenia nižšie
 - **PWA:** inštalácia na plochu, offline stránka, cache statických súborov a obalov
 - **Administrácia:** **aktualizácia cez web z GitHubu so zálohou a obnovou**, prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
 
@@ -31,6 +32,18 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 | MP3, M4A/AAC/MP4, OGG/OGA, OPUS, WAV, FLAC, WEBM/WEBA | WMA, AIFF, APE, ALAC, AMR |
 
 Ak je na serveri dostupný **ffmpeg** (a PHP funkcia `exec`), nenatívne formáty sa pri nahraní automaticky skonvertujú do MP3. Bez ffmpeg sa uložia, ale prehliadač ich nemusí prehrať (Safari zvládne AIFF a ALAC). FLAC a OPUS nemusia ísť na starších iPhonoch (iOS < 17).
+
+## Chromecast a AirPlay – čo funguje a čo nie
+
+Prehrávač používa štandardné **Remote Playback API** prehliadača. Zariadeniu (Chromecast, AirPlay reproduktor, Apple TV) sa pošle dočasný podpísaný odkaz na skladbu (platí 6 hodín) a zariadenie si ju stiahne priamo zo servera.
+
+- **Funguje:** Chrome na Androide → Chromecast; Safari na iPhone/iPade/Macu → AirPlay. Tlačidlo sa ukáže len vtedy, keď prehliadač zariadenie v sieti nájde.
+- **Chrome na počítači:** tlačidlo väčšinou neukáže nič – použite menu Chrome **⋮ → Prenášať… → Prenášať kartu**, ktoré pošle zvuk celej karty (aj s ekvalizérom).
+- **Firefox:** cast nepodporuje.
+- Na zariadení **nefungujú ekvalizér, prelínanie (crossfade), gapless ani vyrovnanie hlasitosti** – zariadenie prehráva pôvodný súbor. Vizualizácia v aplikácii beží ďalej, len potichu.
+- Server musí byť dostupný zo siete zariadenia (verejná adresa s HTTPS je ideálna). Skladby uložené iba offline sa poslať nedajú.
+- Formát musí podporovať aj zariadenie (MP3, AAC/M4A, FLAC, OGG, WAV bežne áno).
+- Ovládanie (pauza, ďalšia, pretáčanie) ide z aplikácie; drobné oneskorenie (1–2 s) medzi aplikáciou a zariadením je normálne.
 
 ## Inštalácia
 
