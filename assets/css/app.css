@@ -481,8 +481,9 @@ body.is-playing .dock-idle { opacity: 0; }
 @media (min-width: 1280px) {
   .dock-route.with-note .view, .dock-route.with-note .dock-vis { margin-right: 384px; }
   .dock-route.with-note .dock-note {
-    position: fixed; z-index: 10; top: calc(85px + env(safe-area-inset-top)); right: 28px; width: 360px; margin: 0;
-    max-height: calc(100vh - 85px - var(--pl-player-h) - 24px); display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+    /* nad pripnutou vizualizáciou (z-index 14, poznámky sú v DOM až za ňou), pod horným pásom (15) */
+    position: fixed; z-index: 14; top: calc(var(--pl-topbar-h, 63px) + 18px); right: 28px; width: 360px; margin: 0;
+    max-height: calc(100vh - var(--pl-topbar-h, 63px) - 18px - var(--pl-player-h) - 24px); display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
   }
   .dock-route.with-note .dock-note[hidden] { display: none; }
   .dock-route.with-note .dock-note-body { max-height: none; flex: 1; min-height: 0; }
