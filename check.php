@@ -6,10 +6,24 @@
 declare(strict_types=1);
 
 $root = __DIR__;
+
+// Po inštalácii vidí podrobnosti (verzie, adresy, cesty) len prihlásený administrátor. Ostatní vidia len, čo je v poriadku a čo nie.
+$configuredEarly = is_file($root . '/config.php');
+$isAdmin = false;
+if ($configuredEarly && is_file($root . '/inc/bootstrap.php')) {
+    try {
+        require $root . '/inc/bootstrap.php';
+        $cu = current_user();
+        $isAdmin = $cu && !empty($cu['is_admin']);
+    } catch (Throwable $e) {
+        $isAdmin = false;
+    }
+}
+$full = !$configuredEarly || $isAdmin;
 $required = [
     'index.php', 'api.php', 'login.php', 'register.php', 'logout.php', 'stream.php', 'cover.php', 'admin.php',
     'manifest.php', 'sw.js', 'offline.html', '.htaccess',
-    'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/webauthn.php', 'inc/schema.php', 'inc/cleanup.php', 'inc/updater.php', 'inc/notes.php', 'note_image.php',
+    'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/webauthn.php', 'inc/schema.php', 'inc/cleanup.php', 'inc/updater.php', 'inc/notes.php', 'inc/security.php', 'note_image.php',
     'assets/css/app.css', 'assets/js/common.js', 'assets/js/app.js', 'assets/js/auth.js', 'assets/js/visual.js', 'assets/js/offline.js',
     'assets/vendor/bootstrap/bootstrap.min.css', 'assets/vendor/bootstrap/bootstrap.bundle.min.js',
     'assets/vendor/bootstrap-icons/bootstrap-icons.min.css', 'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2',
@@ -64,7 +78,7 @@ if ($configured) {
         $add('Inštalácia', 'Pripojenie k databáze', true);
         $prefix = preg_replace('/[^A-Za-z0-9_]/', '', $c['db_prefix'] ?? 'player_');
         $tables = $pdo->query("SHOW TABLES LIKE '" . str_replace('_', '\\_', $prefix) . "%'")->fetchAll(PDO::FETCH_COLUMN);
-        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes'] as $t) {
+        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites'] as $t) {
             $add('Inštalácia', "Tabuľka {$prefix}{$t}", in_array($prefix . $t, $tables, true));
         }
     } catch (Throwable $e) {
@@ -72,6 +86,28 @@ if ($configured) {
     }
 }
 
+if ($isAdmin && is_file($root . '/inc/security.php')) {
+    try {
+        require_once $root . '/inc/security.php';
+        $exp = storage_exposure();
+        $add('Server', 'Priečinok storage/ nie je dostupný z webu', $exp['state'] !== 'exposed',
+            ['outside' => 'mimo webového koreňa', 'safe' => 'zablokovaný', 'exposed' => 'DOSTUPNÝ – zablokujte ho (Administrácia → Nastavenia)', 'unknown' => 'nedá sa overiť'][$exp['state']], $exp['state'] === 'unknown');
+    } catch (Throwable $e) {
+    }
+}
+if (!$full) {
+    // bez prihlásenia: skryjeme verzie, adresy a podrobnosti
+    unset($rows['Server']);
+    foreach ($rows as $g => $items) {
+        $rows[$g] = array_values(array_filter(array_map(fn($r) => [$r[0], $r[1], ''], $items), fn($r) => $r[1] !== 'ok' || $g !== 'PHP'));
+        if ($g === 'PHP') {
+            $rows[$g] = array_map(fn($r) => [preg_replace('/\d+\.\d+\.\d+.*/', '', $r[0]), $r[1], ''], $rows[$g]);
+        }
+        if (!$rows[$g]) {
+            unset($rows[$g]);
+        }
+    }
+}
 $labels = ['ok' => '✔', 'warn' => '!', 'bad' => '✘'];
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
@@ -103,6 +139,7 @@ header('Cache-Control: no-store');
 <body>
 <main>
   <h1>Diagnostika prehrávača</h1>
+  <?php if (!$full): ?><p class="inf" style="text-align:left">Podrobnosti (verzie, adresy, nastavenia) vidí len <a href="login.php">prihlásený administrátor</a>.</p><?php endif; ?>
   <div class="sum <?= $problems ? 'bad' : 'ok' ?>"><?= $problems ? "Našlo sa problémov: $problems (červené riadky nižšie)." : 'Všetko je v poriadku.' ?></div>
   <?php foreach ($rows as $group => $items): ?>
     <section>

@@ -136,7 +136,7 @@
   async function loadAll() {
     const [state, tr, pl] = await Promise.all([P.api('state'), P.api('tracks'), P.api('playlists')]);
     window.PLAYER_CSRF = state.csrf;
-    S.formats = state.formats; S.ffmpeg = state.ffmpeg; S.maxUpload = state.maxUpload; S.offerPasskey = state.offerPasskey;
+    S.formats = state.formats; S.ffmpeg = state.ffmpeg; S.maxUpload = state.maxUpload; S.offerPasskey = state.offerPasskey; S.quota = state.quota;
     if (state.prefs && Object.keys(state.prefs).length) {
       S.prefs = mergePrefs(PREF_DEFAULTS, state.prefs);
       try { localStorage.setItem(PREFS_KEY, JSON.stringify(S.prefs)); } catch (e) { /* ignore */ }
@@ -797,7 +797,7 @@
   // ------------------------------------------------------------------ dialógy
   let dlgResolve = null;
   const dlgModal = () => bootstrap.Modal.getOrCreateInstance('#modal-dialog');
-  function dialog({ title, text = '', input = null, ok = 'OK', danger = false, html = null }) {
+  function dialog({ title, text = '', input = null, ok = 'OK', danger = false, html = null, password = false }) {
     return new Promise(resolve => {
       dlgResolve = resolve;
       $('#dlg-title').textContent = title;
@@ -805,6 +805,8 @@
       const inp = $('#dlg-input');
       inp.classList.toggle('d-none', input === null);
       inp.value = input || '';
+      inp.type = password ? 'password' : 'text';
+      inp.autocomplete = password ? 'current-password' : 'off';
       const okBtn = $('#dlg-ok');
       okBtn.textContent = ok; okBtn.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
       okBtn.classList.toggle('d-none', !!html);
@@ -826,6 +828,16 @@
   });
   const confirmDlg = (title, text, ok = 'Áno', danger = true) => dialog({ title, text, ok, danger });
   const promptDlg = (title, value = '', ok = 'Uložiť') => dialog({ title, input: value, ok });
+  /** Citlivá akcia – server žiada znova zadať heslo (platí 15 minút). */
+  window.PLAYER_REAUTH = async () => {
+    for (let i = 0; i < 3; i++) {
+      const pw = await dialog({ title: '🔐 Potvrďte heslo', text: i ? 'Nesprávne heslo, skúste znova.' : 'Táto akcia je citlivá. Zadajte svoje heslo.', input: '', password: true, ok: 'Potvrdiť' });
+      if (!pw) return false;
+      try { await P.api('reauth', { password: pw }, { noReauth: true, noQueue: true }); return true; }
+      catch (e) { if (e.status !== 422 || /pokusov/.test(e.message)) { P.toast(e.message, 'danger'); return false; } }
+    }
+    return false;
+  };
   const choose = (title, options) => dialog({
     title, html: '<div class="list-group">' + options.map(([v, l]) => `<button type="button" class="list-group-item list-group-item-action" data-choice="${esc(v)}">${esc(l)}</button>`).join('') + '</div>'
   });
@@ -1989,13 +2001,21 @@
     view.innerHTML = headerHtml({ title: 'Nastavenia', sub: esc(USER.username) }) + `
       <div class="row g-3">
         <div class="col-lg-6">
-          <div class="card h-100"><div class="card-body">
+          <div class="card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-fingerprint"></i> Prihlásenie odtlačkom prsta</h2>
             <p class="small text-body-secondary">Používa passkeys (WebAuthn): odtlačok prsta, Face ID, Windows Hello alebo bezpečnostný kľúč. Funguje len cez HTTPS.</p>
             ${S.offerPasskey ? '<div class="alert alert-info small py-2">Účet je vytvorený 🎉 Pridajte si teraz odtlačok prsta, nabudúce sa prihlásite jedným dotykom.</div>' : ''}
             <div id="wa-msg"></div>
             <div class="input-group mb-3"><input class="form-control" id="wa-name" placeholder="Názov zariadenia" value="${esc(guessDevice())}"><button class="btn btn-primary" id="wa-add"><i class="bi bi-plus-lg"></i> Pridať</button></div>
             <ul class="list-group" id="wa-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
+          </div></div>
+          <div class="card mt-3"><div class="card-body">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-2 flex-wrap">
+              <h2 class="h5 mb-0"><i class="bi bi-phone"></i> Prihlásené zariadenia</h2>
+              <button class="btn btn-sm btn-outline-danger" id="sess-others"><i class="bi bi-box-arrow-right"></i> Odhlásiť všetky ostatné</button>
+            </div>
+            <p class="small text-body-secondary mb-2" id="sess-info"></p>
+            <ul class="list-group" id="sess-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
           </div></div>
         </div>
         <div class="col-lg-6">
@@ -2072,6 +2092,7 @@
           <div class="card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-bar-chart"></i> Knižnica</h2>
             <p class="mb-2">${S.tracks.length} ${plural(S.tracks.length, 'skladba', 'skladby', 'skladieb')} · ${fmtBytes(totalSize)} · ${fmtLong(totalDur)} hudby · ${S.playlists.length} ${plural(S.playlists.length, 'playlist', 'playlisty', 'playlistov')}</p>
+            ${S.quota && S.quota.limit ? `<div class="small mb-1">Miesto: ${fmtBytes(S.quota.used)} z ${fmtBytes(S.quota.limit)}</div><div class="progress mb-3" style="height:6px"><div class="progress-bar ${S.quota.used > S.quota.limit * 0.9 ? 'bg-danger' : ''}" style="width:${Math.min(100, Math.round(S.quota.used / S.quota.limit * 100))}%"></div></div>` : ''}
             <button class="btn btn-sm btn-outline-danger" data-action="clear-history"><i class="bi bi-clock-history"></i> Vymazať históriu počúvania</button>
           </div></div>
         </div>
@@ -2085,7 +2106,10 @@
     bindPrefs(view);
     $('#pw-form', view).addEventListener('submit', async (e) => {
       e.preventDefault();
-      try { await P.api('change_password', { current: e.target.current.value, new: e.target.new.value }); e.target.reset(); P.toast('Heslo zmenené', 'success'); }
+      try {
+        const r = await P.api('change_password', { current: e.target.current.value, new: e.target.new.value }); e.target.reset();
+        P.toast('Heslo zmenené' + (r.revoked ? ` – odhlásené ďalšie zariadenia: ${r.revoked}` : ''), 'success', 5000); loadSessions(view);
+      }
       catch (err) { P.toast(err.message, 'danger'); }
     });
     const msg = $('#wa-msg', view);
@@ -2102,6 +2126,30 @@
       } catch (e) { P.toast(P.webauthn.friendlyError(e), 'danger', 5000); }
     });
     loadKeys(view);
+    loadSessions(view);
+    $('#sess-others', view).addEventListener('click', async () => {
+      if (!await confirmDlg('Odhlásiť ostatné zariadenia?', 'Na všetkých ostatných zariadeniach sa bude treba znova prihlásiť.', 'Odhlásiť')) return;
+      try { const r = await P.api('session_revoke', { id: 'others' }, { noQueue: true }); P.toast(`Odhlásené zariadenia: ${r.revoked}`, 'success'); loadSessions(view); }
+      catch (e) { P.toast(e.message, 'danger'); }
+    });
+  }
+  function describeUA(ua) {
+    const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Zariadenie';
+    const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+    return os + (br ? ' · ' + br : '');
+  }
+  async function loadSessions(view) {
+    const box = $('#sess-list', view); if (!box) return;
+    let r;
+    try { r = await P.api('sessions'); } catch (e) { box.innerHTML = `<li class="list-group-item small text-body-secondary">${esc(e.message)}</li>`; return; }
+    $('#sess-info', view).textContent = `Zariadenie, ktoré sa ${r.idleDays} ${r.idleDays === 1 ? 'deň' : 'dní'} nepoužije, sa odhlási samo.`;
+    box.innerHTML = r.sessions.map(x => `<li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+      <div><i class="bi ${/Android|iPhone|iPad/.test(x.user_agent) ? 'bi-phone' : 'bi-laptop'} me-1"></i> ${esc(describeUA(x.user_agent))} ${x.current ? '<span class="badge text-bg-success">toto zariadenie</span>' : ''}
+        <div class="small text-body-secondary">naposledy ${esc(x.last_seen)} · IP ${esc(x.ip)} · prihlásené ${esc(x.created_at)}</div></div>
+      ${x.current ? '' : `<button class="btn btn-sm btn-outline-danger" data-sess="${esc(x.id)}" aria-label="Odhlásiť"><i class="bi bi-x-lg"></i></button>`}</li>`).join('');
+    $$('[data-sess]', box).forEach(b => b.addEventListener('click', async () => {
+      try { await P.api('session_revoke', { id: b.dataset.sess }, { noQueue: true }); loadSessions(view); } catch (e) { P.toast(e.message, 'danger'); }
+    }));
   }
   async function loadKeys(view) {
     const box = $('#wa-list', view); if (!box) return;

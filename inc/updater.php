@@ -109,6 +109,64 @@ function update_check(): array
     ];
 }
 
+/** Zoznam zmien (commity) medzi nainštalovanou a najnovšou verziou. */
+function update_changelog(string $from, string $to): array
+{
+    if ($from === '' || $from === $to) {
+        return [];
+    }
+    [$code, $body] = http_get('https://api.github.com/repos/' . update_repo() . '/compare/' . rawurlencode($from) . '...' . rawurlencode($to));
+    $j = json_decode($body, true);
+    if ($code !== 200 || !is_array($j)) {
+        return [];
+    }
+    $out = [];
+    foreach (array_reverse($j['commits'] ?? []) as $c) {
+        $msg = trim((string)($c['commit']['message'] ?? ''));
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $msg)), fn($l) => $l !== '' && !preg_match('/^(Co-Authored-By|Claude-Session|Signed-off-by):/i', $l)));
+        $out[] = ['sha' => substr((string)$c['sha'], 0, 7), 'title' => $lines[0] ?? '', 'body' => array_slice($lines, 1, 12), 'date' => $c['commit']['committer']['date'] ?? ''];
+    }
+    return array_slice($out, 0, 50);
+}
+
+/**
+ * Kontrola po aktualizácii: všetky dôležité súbory existujú a PHP súbory nemajú syntaktickú chybu.
+ * Vráti zoznam problémov (prázdny = OK).
+ */
+function update_self_test(): array
+{
+    $problems = [];
+    foreach (['index.php', 'api.php', 'login.php', 'admin.php', 'stream.php', 'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/updater.php',
+        'assets/js/app.js', 'assets/js/common.js', 'assets/css/app.css', 'sw.js'] as $f) {
+        if (!is_file(PLAYER_ROOT . '/' . $f) || filesize(PLAYER_ROOT . '/' . $f) === 0) {
+            $problems[] = "chýba $f";
+        }
+    }
+    foreach (code_files(PLAYER_ROOT) as $rel) {
+        if (!str_ends_with($rel, '.php')) {
+            continue;
+        }
+        try {
+            token_get_all((string)file_get_contents(PLAYER_ROOT . '/' . $rel), TOKEN_PARSE);
+        } catch (ParseError $e) {
+            $problems[] = "$rel: chyba na riadku " . $e->getLine();
+        }
+    }
+    // stránka prihlásenia sa musí dať načítať (ak sa server vie pripojiť sám na seba)
+    if (!$problems && function_exists('curl_init')) {
+        $url = (is_https() ? 'https://' : 'http://') . preg_replace('/[^A-Za-z0-9.:\[\]-]/', '', $_SERVER['HTTP_HOST'] ?? 'localhost') . base_path() . 'login.php';
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 10, CURLOPT_HTTPHEADER => ['User-Agent: Player-SelfCheck']]);
+        curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        if ($code >= 500) {
+            $problems[] = "login.php vracia chybu HTTP $code";
+        }
+    }
+    return $problems;
+}
+
 /** Zoznam súborov kódu aplikácie (relatívne cesty), bez dát a konfigurácie. */
 function code_files(string $root): array
 {
@@ -246,12 +304,33 @@ function update_apply(): array
         if (!is_file($src . '/index.php') || !is_file($src . '/inc/bootstrap.php')) {
             throw new RuntimeException('Stiahnutý balík neobsahuje aplikáciu Player.');
         }
+        // nová verzia musí prejsť kontrolou syntaxe ešte pred inštaláciou
+        foreach (code_files($src) as $rel) {
+            if (str_ends_with($rel, '.php')) {
+                try {
+                    token_get_all((string)file_get_contents($src . '/' . $rel), TOKEN_PARSE);
+                } catch (ParseError $e) {
+                    throw new RuntimeException("Nová verzia obsahuje chybu v súbore $rel (riadok {$e->getLine()}) – aktualizácia sa nevykonala.");
+                }
+            }
+        }
+        $prev = (string)setting('installed_commit', '');
         $backup = create_backup('pred-aktualizaciou');
+        set_setting('last_update_backup', $backup);
+        set_setting('previous_commit', $prev);
         [$n, $errors] = install_tree($src);
         set_setting('installed_commit', $latest['sha']);
         set_setting('updated_at', date('Y-m-d H:i:s'));
         after_code_change();
-        return ['changed' => $n, 'errors' => $errors, 'backup' => $backup, 'commit' => $latest];
+        $problems = update_self_test();
+        $rolledBack = false;
+        if ($problems) {
+            // niečo sa pokazilo – automaticky vrátime predchádzajúcu verziu
+            backup_restore($backup);
+            set_setting('installed_commit', $prev);
+            $rolledBack = true;
+        }
+        return ['changed' => $n, 'errors' => $errors, 'backup' => $backup, 'commit' => $latest, 'problems' => $problems, 'rolledBack' => $rolledBack];
     } finally {
         rrmdir($work);
     }

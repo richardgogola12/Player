@@ -99,18 +99,49 @@ final class Cbor
     }
 }
 
+/** Pevne nastavená adresa aplikácie pre WebAuthn (alebo null, ak ešte nie je). */
+function webauthn_pinned_origin(): ?string
+{
+    $url = trim((string)(player_config()['app_url'] ?? ''));
+    if ($url !== '' && ($p = parse_url($url)) && !empty($p['host'])) {
+        return strtolower(($p['scheme'] ?? 'https') . '://' . $p['host'] . (isset($p['port']) ? ':' . $p['port'] : ''));
+    }
+    $s = trim((string)setting('webauthn_origin', ''));
+    return $s !== '' ? $s : null;
+}
+
 final class WebAuthn
 {
     public function __construct(private string $rpId, private string $origin)
     {
     }
 
+    /**
+     * Adresa (origin) aplikácie sa neberie z hlavičky Host, ktorú ovláda klient, ale:
+     *  1. z config.php ('app_url'), alebo
+     *  2. z adresy uloženej pri prvom použití odtlačku prsta (Administrácia → Nastavenia ju vie vynulovať).
+     */
     public static function fromRequest(): self
     {
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        $rpId = strtolower(preg_replace('/:\d+$/', '', $host));
-        $origin = (is_https() ? 'https://' : 'http://') . $host;
-        return new self($rpId, $origin);
+        $origin = webauthn_pinned_origin() ?? self::requestOrigin();
+        if (strcasecmp($origin, self::requestOrigin()) !== 0) {
+            throw new HttpError('Odtlačok prsta funguje len na adrese ' . $origin . '. Otvorte prehrávač cez túto adresu.', 400);
+        }
+        return new self(strtolower((string)parse_url($origin, PHP_URL_HOST)), $origin);
+    }
+
+    public static function requestOrigin(): string
+    {
+        $host = strtolower(preg_replace('/[^A-Za-z0-9.:\[\]-]/', '', $_SERVER['HTTP_HOST'] ?? 'localhost'));
+        return (is_https() ? 'https://' : 'http://') . $host;
+    }
+
+    /** Po úspešnom overení si adresu zapamätáme – neskôr sa už nedá podvrhnúť inou hlavičkou Host. */
+    public function pin(): void
+    {
+        if (webauthn_pinned_origin() === null) {
+            set_setting('webauthn_origin', $this->origin);
+        }
     }
 
     public function rpId(): string

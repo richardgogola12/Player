@@ -30,6 +30,14 @@ function in_str(array $in, string $k, int $max = 255): string
     return mb_substr(trim((string)($in[$k] ?? '')), 0, $max);
 }
 
+/** Citlivá akcia: heslo musí byť zadané v posledných 15 minútach (inak klient zobrazí výzvu na heslo). */
+function need_reauth(): void
+{
+    if (!recent_auth()) {
+        json_out(['error' => 'Na túto akciu znova zadajte heslo.', 'reauth' => true], 403);
+    }
+}
+
 function need_post(string $method): void
 {
     if ($method !== 'POST') {
@@ -95,6 +103,7 @@ try {
             json_out(['error' => 'Overenie zlyhalo: ' . $ex->getMessage()], 400);
         }
         db()->prepare('UPDATE ' . t('webauthn') . ' SET sign_count = ?, last_used = NOW() WHERE id = ?')->execute([$count, $cred['id']]);
+        $wa->pin();
         log_attempt('passkey', true);
         login_user((int)$cred['user_id']);
         json_out(['ok' => true, 'redirect' => base_path()]);
@@ -116,6 +125,7 @@ try {
                 'formats' => PLAYER_FORMATS,
                 'ffmpeg' => ffmpeg_path() !== null,
                 'maxUpload' => upload_limit_bytes(),
+                'quota' => user_quota_info($uid),
                 'offerPasskey' => (bool)sess_get('offer_passkey'),
                 'prefs' => json_decode((string)setting('prefs_' . $uid, '{}'), true) ?: new stdClass(),
             ]);
@@ -317,7 +327,11 @@ try {
             need_post($method);
             $st = db()->prepare('SELECT password_hash FROM ' . t('users') . ' WHERE id = ?');
             $st->execute([$uid]);
+            if (too_many_attempts($user['username'])) {
+                json_out(['error' => 'Príliš veľa pokusov, skúste o 15 minút.'], 429);
+            }
             if (!password_verify((string)($input['current'] ?? ''), (string)$st->fetchColumn())) {
+                log_attempt($user['username'], false);
                 json_out(['error' => 'Aktuálne heslo nie je správne.'], 422);
             }
             $new = (string)($input['new'] ?? '');
@@ -326,10 +340,40 @@ try {
             }
             db()->prepare('UPDATE ' . t('users') . ' SET password_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $uid]);
             session_regenerate_id(true);
+            sess_set('auth_at', time());
+            // po zmene hesla odhlásime ostatné zariadenia (ak heslo niekto poznal, prestane mať prístup)
+            $others = sessions_revoke_user($uid, current_session_id());
+            json_out(['ok' => true, 'revoked' => $others]);
+
+        case 'reauth':
+            need_post($method);
+            if (!reauth_with_password($uid, (string)($input['password'] ?? ''))) {
+                json_out(['error' => too_many_attempts($user['username']) ? 'Príliš veľa pokusov, skúste o 15 minút.' : 'Nesprávne heslo.'], 422);
+            }
             json_out(['ok' => true]);
+
+        // ----- aktívne prihlásenia (zariadenia) -----
+        case 'sessions':
+            $st = db()->prepare('SELECT id, created_at, last_seen, ip, user_agent FROM ' . t('user_sessions') . ' WHERE user_id = ? ORDER BY last_seen DESC');
+            $st->execute([$uid]);
+            $cur = current_session_id();
+            session_write_close();
+            $rows = array_map(fn($r) => $r + ['current' => hash_equals($r['id'], $cur)], $st->fetchAll());
+            json_out(['sessions' => $rows, 'idleDays' => round(session_idle_seconds() / 86400, 1)]);
+
+        case 'session_revoke':
+            need_post($method);
+            $sid = (string)($input['id'] ?? '');
+            if ($sid === 'others') {
+                json_out(['revoked' => sessions_revoke_user($uid, current_session_id())]);
+            }
+            $st = db()->prepare('DELETE FROM ' . t('user_sessions') . ' WHERE id = ? AND user_id = ?');
+            $st->execute([$sid, $uid]);
+            json_out(['revoked' => $st->rowCount(), 'self' => hash_equals($sid, current_session_id())]);
 
         case 'wa_register_options':
             need_post($method);
+            need_reauth();
             $wa = WebAuthn::fromRequest();
             $challenge = WebAuthn::challenge();
             sess_set('wa_reg_challenge', [b64u_enc($challenge), time()]);
@@ -365,6 +409,7 @@ try {
             } catch (Throwable $ex) {
                 json_out(['error' => 'Registrácia kľúča zlyhala: ' . $ex->getMessage()], 400);
             }
+            $wa->pin();
             $name = in_str($input, 'name', 100) ?: 'Zariadenie ' . date('d.m.Y');
             db()->prepare('INSERT INTO ' . t('webauthn') . ' (user_id, credential_id, public_key, sign_count, name, created_at) VALUES (?, ?, ?, ?, ?, NOW())')
                 ->execute([$uid, $res['credential_id'], $res['public_key'], $res['sign_count'], $name]);
@@ -378,6 +423,7 @@ try {
 
         case 'wa_delete':
             need_post($method);
+            need_reauth();
             db()->prepare('DELETE FROM ' . t('webauthn') . ' WHERE id = ? AND user_id = ?')->execute([(int)($input['id'] ?? 0), $uid]);
             json_out(['ok' => true]);
     }

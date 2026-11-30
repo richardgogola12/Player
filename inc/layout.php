@@ -38,7 +38,7 @@ function page_head(string $title, string $bodyClass = ''): void
         echo '<link rel="stylesheet" href="' . e(asset('assets/css/app.css')) . '">' . "\n";
     }
     ?>
-<script>
+<script nonce="<?= e(csp_nonce()) ?>">
   window.PLAYER_BASE = <?= json_encode(base_path()) ?>;
   // Téma: "auto" (podľa systému), "light" alebo "dark".
   (function () {

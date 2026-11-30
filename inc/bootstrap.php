@@ -5,8 +5,7 @@
 declare(strict_types=1);
 
 define('PLAYER_ROOT', dirname(__DIR__));
-define('PLAYER_STORAGE', PLAYER_ROOT . '/storage');
-define('PLAYER_VERSION', '1.6.0');
+define('PLAYER_VERSION', '1.7.0');
 
 /** Formáty, ktoré prijímame pri uploade. native = väčšina prehliadačov ich prehrá bez konverzie. */
 const PLAYER_FORMATS = [
@@ -40,10 +39,18 @@ function player_config(): array
             'db_host' => 'localhost', 'db_name' => '', 'db_user' => '', 'db_pass' => '', 'db_port' => 3306,
             'db_prefix' => 'player_', 'app_name' => 'Player', 'session_name' => 'PLAYER_SID',
             'secret' => '', 'max_upload_mb' => 200, 'allow_registration' => true,
+            // voliteľné: priečinok na dáta mimo webového koreňa a pevná adresa aplikácie (pre odtlačok prsta)
+            'storage_path' => '', 'app_url' => '',
         ];
     }
     return $cfg;
 }
+
+// Dáta (hudba, obaly, sessions, zálohy). Bezpečnejšie je mať ich mimo webového koreňa – nastaví sa v config.php ('storage_path').
+define('PLAYER_STORAGE', (function () {
+    $p = rtrim(str_replace('\\', '/', (string)(player_config()['storage_path'] ?? '')), '/');
+    return $p !== '' && is_dir($p) ? $p : PLAYER_ROOT . '/storage';
+})());
 
 function player_installed(): bool
 {
@@ -88,10 +95,10 @@ function player_session_start(): void
     }
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
-    ini_set('session.gc_maxlifetime', (string)(60 * 60 * 24 * 14));
+    ini_set('session.gc_maxlifetime', (string)session_idle_seconds());
     session_name(preg_replace('/[^A-Za-z0-9_]/', '', $cfg['session_name']) ?: 'PLAYER_SID');
     session_set_cookie_params([
-        'lifetime' => 60 * 60 * 24 * 14,
+        'lifetime' => session_idle_seconds(),
         'path'     => base_path(),
         'secure'   => is_https(),
         'httponly' => true,
@@ -161,6 +168,97 @@ function csrf_check(?string $token): bool
     return $tok && is_string($token) && hash_equals($tok, $token);
 }
 
+/** Neaktivita, po ktorej sa prihlásenie zruší (predvolene 14 dní, nastaviteľné v Administrácii). */
+function session_idle_seconds(): int
+{
+    $cfg = player_config();
+    $days = (float)($cfg['session_idle_days'] ?? 0);
+    if ($days <= 0 && player_installed()) {
+        $days = (float)setting('session_idle_days', '14');
+    }
+    return (int)(max(0.05, min(365, $days ?: 14)) * 86400);
+}
+
+/** Najdlhšia platnosť jedného prihlásenia bez ohľadu na aktivitu (predvolene 60 dní). */
+function session_max_seconds(): int
+{
+    return (int)(max(1, min(3650, (float)setting('session_max_days', '60'))) * 86400);
+}
+
+function session_hash(string $token): string
+{
+    return hash('sha256', $token);
+}
+
+/** Zaznamená nové prihlásenie (zariadenie) do zoznamu aktívnych prihlásení. */
+function session_track_new(int $uid): void
+{
+    $token = bin2hex(random_bytes(32));
+    sess_set('sid_token', $token);
+    $ua = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+    db()->prepare('INSERT INTO ' . t('user_sessions') . ' (id, user_id, created_at, last_seen, ip, user_agent) VALUES (?, ?, NOW(), NOW(), ?, ?)')
+        ->execute([session_hash($token), $uid, client_ip(), $ua]);
+}
+
+/** Predĺži platnosť cookie (pri aktivite) – inak by cookie vypršala presne N dní po prihlásení. */
+function session_refresh_cookie(): void
+{
+    if (headers_sent()) {
+        return;
+    }
+    $p = session_get_cookie_params();
+    setcookie(session_name(), session_id(), [
+        'expires' => time() + session_idle_seconds(), 'path' => $p['path'], 'secure' => $p['secure'],
+        'httponly' => true, 'samesite' => $p['samesite'] ?: 'Lax',
+    ]);
+}
+
+/** Overí, že prihlásenie nebolo odhlásené na inom zariadení a nevypršalo. */
+function session_validate(int $uid): bool
+{
+    $token = sess_get('sid_token');
+    try {
+        if (!$token) {
+            // prihlásenie spred verzie 1.7 – zaradíme ho do zoznamu
+            session_track_new($uid);
+            return true;
+        }
+        $st = db()->prepare('SELECT user_id, UNIX_TIMESTAMP(created_at) c, UNIX_TIMESTAMP(last_seen) l FROM ' . t('user_sessions') . ' WHERE id = ?');
+        $st->execute([session_hash($token)]);
+        $row = $st->fetch();
+        if (!$row || (int)$row['user_id'] !== $uid) {
+            return false;
+        }
+        $now = time();
+        if ($now - (int)$row['l'] > session_idle_seconds() || $now - (int)$row['c'] > session_max_seconds()) {
+            db()->prepare('DELETE FROM ' . t('user_sessions') . ' WHERE id = ?')->execute([session_hash($token)]);
+            return false;
+        }
+        if ($now - (int)$row['l'] > 60) {
+            db()->prepare('UPDATE ' . t('user_sessions') . ' SET last_seen = NOW(), ip = ? WHERE id = ?')->execute([client_ip(), session_hash($token)]);
+            session_refresh_cookie();
+        }
+        return true;
+    } catch (Throwable $e) {
+        // tabuľka ešte neexistuje (prebieha aktualizácia) – nevyhadzovať používateľov
+        return true;
+    }
+}
+
+function current_session_id(): string
+{
+    $t = sess_get('sid_token');
+    return $t ? session_hash($t) : '';
+}
+
+/** Odhlási používateľa na všetkých zariadeniach (okrem $exceptId). */
+function sessions_revoke_user(int $uid, string $exceptId = ''): int
+{
+    $st = db()->prepare('DELETE FROM ' . t('user_sessions') . ' WHERE user_id = ? AND id <> ?');
+    $st->execute([$uid, $exceptId]);
+    return $st->rowCount();
+}
+
 function current_user(): ?array
 {
     static $user = false;
@@ -174,6 +272,11 @@ function current_user(): ?array
     $st = db()->prepare('SELECT id, username, email, is_admin, created_at FROM ' . t('users') . ' WHERE id = ?');
     $st->execute([$id]);
     $user = $st->fetch() ?: null;
+    if ($user && !session_validate((int)$user['id'])) {
+        $user = null;
+        $_SESSION['player'] = [];
+        return null;
+    }
     if (!$user) {
         sess_del('uid');
     }
@@ -185,13 +288,47 @@ function login_user(int $id): void
     session_regenerate_id(true);
     sess_set('uid', $id);
     sess_set('csrf', bin2hex(random_bytes(32)));
+    sess_set('auth_at', time());
+    session_track_new($id);
     db()->prepare('UPDATE ' . t('users') . ' SET last_login = NOW() WHERE id = ?')->execute([$id]);
 }
 
 function logout_user(): void
 {
+    if ($t = sess_get('sid_token')) {
+        try {
+            db()->prepare('DELETE FROM ' . t('user_sessions') . ' WHERE id = ?')->execute([session_hash($t)]);
+        } catch (Throwable $e) {
+        }
+    }
     $_SESSION['player'] = [];
     session_regenerate_id(true);
+}
+
+/** Citlivé akcie (admin, správa kľúčov) vyžadujú heslo zadané v posledných 15 minútach. */
+const REAUTH_SECONDS = 900;
+
+function recent_auth(): bool
+{
+    return time() - (int)sess_get('auth_at', 0) < REAUTH_SECONDS;
+}
+
+/** Overí heslo prihláseného používateľa (s ochranou proti hádaniu). */
+function reauth_with_password(int $uid, string $password): bool
+{
+    $st = db()->prepare('SELECT username, password_hash FROM ' . t('users') . ' WHERE id = ?');
+    $st->execute([$uid]);
+    $row = $st->fetch();
+    if (!$row || too_many_attempts($row['username'])) {
+        return false;
+    }
+    if (password_verify($password, $row['password_hash'])) {
+        sess_set('auth_at', time());
+        return true;
+    }
+    log_attempt($row['username'], false);
+    usleep(300000);
+    return false;
 }
 
 function require_login(): array
@@ -209,12 +346,26 @@ function client_ip(): string
     return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
 }
 
-/** Jednoduchá ochrana proti hádaniu hesla: max 8 neúspešných pokusov za 15 minút z jednej IP. */
-function too_many_attempts(): bool
+/**
+ * Ochrana proti hádaniu hesla:
+ *  - max 8 neúspešných pokusov za 15 minút z jednej IP adresy,
+ *  - max 10 neúspešných pokusov za 15 minút na jeden účet (z akýchkoľvek IP adries).
+ */
+function too_many_attempts(?string $username = null): bool
 {
     $st = db()->prepare('SELECT COUNT(*) FROM ' . t('login_attempts') . ' WHERE ip = ? AND success = 0 AND attempted_at > (NOW() - INTERVAL 15 MINUTE)');
     $st->execute([client_ip()]);
-    return (int)$st->fetchColumn() >= 8;
+    if ((int)$st->fetchColumn() >= 8) {
+        return true;
+    }
+    if ($username !== null && $username !== '') {
+        $st = db()->prepare('SELECT COUNT(*) FROM ' . t('login_attempts') . ' WHERE username = ? AND success = 0 AND attempted_at > (NOW() - INTERVAL 15 MINUTE)');
+        $st->execute([mb_substr($username, 0, 64)]);
+        if ((int)$st->fetchColumn() >= 10) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function log_attempt(string $username, bool $ok): void
@@ -243,9 +394,30 @@ function set_setting(string $key, string $value): void
     db()->prepare('INSERT INTO ' . t('settings') . ' (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)')->execute([$key, $value]);
 }
 
+/** Režim registrácie: open (ktokoľvek), invite (len s pozvánkou), closed (vypnutá). */
+function registration_mode(): string
+{
+    $m = (string)setting('registration_mode', '');
+    if (!in_array($m, ['open', 'invite', 'closed'], true)) {
+        $m = setting('allow_registration', '1') === '1' ? 'open' : 'closed';
+    }
+    return $m;
+}
+
 function registration_open(): bool
 {
-    return setting('allow_registration', '1') === '1';
+    return registration_mode() !== 'closed';
+}
+
+/** Platná pozvánka (alebo null). */
+function invite_find(string $code): ?array
+{
+    if (!preg_match('/^[A-Za-z0-9]{8,40}$/', $code)) {
+        return null;
+    }
+    $st = db()->prepare('SELECT * FROM ' . t('invites') . ' WHERE code = ? AND uses < max_uses AND (expires_at IS NULL OR expires_at > NOW())');
+    $st->execute([$code]);
+    return $st->fetch() ?: null;
 }
 
 function ffmpeg_path(): ?string
@@ -286,11 +458,27 @@ function json_out($data, int $code = 200): void
     exit;
 }
 
+/** Náhodná hodnota pre povolené vložené skripty (Content-Security-Policy). */
+function csp_nonce(): string
+{
+    static $n = null;
+    return $n ??= rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+}
+
 function send_security_headers(): void
 {
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: same-origin');
     header('X-Frame-Options: SAMEORIGIN');
+    header('Cross-Origin-Opener-Policy: same-origin');
+    header('Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+    // Skripty len z vlastného servera (+ vložené skripty s nonce) – zablokuje väčšinu XSS útokov.
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-" . csp_nonce() . "'; style-src 'self' 'unsafe-inline'; "
+        . "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; "
+        . "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+    if (is_https()) {
+        header('Strict-Transport-Security: max-age=31536000');
+    }
 }
 
 /** Po aktualizácii kódu automaticky doplní nové tabuľky. */

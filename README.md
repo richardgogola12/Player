@@ -43,13 +43,22 @@ Limit veľkosti uploadu nastavujú `.htaccess` (mod_php) a `.user.ini` (PHP-FPM)
 - Heslá: `password_hash`, ochrana proti hádaniu (max. 8 neúspešných pokusov / 15 min / IP), CSRF tokeny, `session_regenerate_id` pri prihlásení.
 - Hudba nie je verejne dostupná: `storage/` je zakázaný cez `.htaccess` a súbory sa streamujú cez `stream.php` len prihlásenému vlastníkovi (s podporou pretáčania – HTTP Range).
 - `config.php` s heslom do databázy je v `.gitignore` – **nikdy ho necommitujte**. Vzor je v `config.example.php`.
+- Content-Security-Policy (skripty len z vlastného servera), HSTS pri HTTPS, Permissions-Policy.
+- Ochrana proti hádaniu hesla aj na **účet** (max. 10 neúspešných pokusov / 15 min z akýchkoľvek IP).
+- Zoznam prihlásených zariadení, „odhlásiť všetky ostatné“, odhlásenie po neaktivite (nastaviteľné), po zmene hesla sa ostatné zariadenia odhlásia.
+- Citlivé akcie (administrácia, pridanie/odstránenie odtlačku) vyžadujú heslo zadané v posledných 15 minútach.
+- Adresa pre odtlačok prsta sa uloží pri prvom použití (alebo `'app_url'` v `config.php`), nedá sa podvrhnúť hlavičkou Host.
+- Registrácia: otvorená / len s pozvánkou / vypnutá. Kvóta miesta a limit nahratí za hodinu.
+- `check.php` ukazuje podrobnosti len prihlásenému administrátorovi.
+- Dáta môžu byť mimo webového koreňa: v `config.php` nastavte `'storage_path' => '/cesta/mimo/webu'` a presuňte tam obsah `storage/`. Administrácia → Nastavenia overí, či `storage/` nie je dostupný z webu.
 
 ### Nginx
 
 Ak server beží na Nginx, `.htaccess` sa neuplatní. Pridajte:
 
 ```nginx
-location ~ ^/player/(storage|inc)/ { deny all; }
+location ^~ /player/storage/ { deny all; }
+location ^~ /player/inc/ { deny all; }
 location = /player/config.php { deny all; }
 client_max_body_size 260m;
 ```

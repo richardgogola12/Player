@@ -13,4 +13,6 @@ return [
     'secret' => 'nahodny-retazec',
     'max_upload_mb' => 200,
     // 'base_path' => '/player/', // voliteľné, ak automatická detekcia cesty nefunguje
+    // 'app_url' => 'https://www.example.sk/player/', // voliteľné: pevná adresa aplikácie (odtlačok prsta)
+    // 'storage_path' => '/home/ucet/player-data', // voliteľné: dáta mimo webového koreňa (presuňte tam obsah storage/)
 ];

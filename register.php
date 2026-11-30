@@ -10,7 +10,14 @@ if (current_user()) {
 
 $errors = [];
 $v = ['username' => '', 'email' => ''];
-$open = registration_open();
+$mode = registration_mode();
+$hasUsers = (int)db()->query('SELECT COUNT(*) FROM ' . t('users'))->fetchColumn() > 0;
+if (!$hasUsers) {
+    $mode = 'open'; // úplne prvý účet (administrátor)
+}
+$inviteCode = trim((string)($_POST['invite'] ?? ($_GET['invite'] ?? '')));
+$invite = $inviteCode !== '' ? invite_find($inviteCode) : null;
+$open = $mode === 'open' || ($mode === 'invite' && $invite);
 
 if ($open && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $v['username'] = trim((string)($_POST['username'] ?? ''));
@@ -44,6 +51,14 @@ if ($open && $_SERVER['REQUEST_METHOD'] === 'POST') {
             log_attempt($v['username'], false);
         }
     }
+    if (!$errors && $mode === 'invite') {
+        // pozvánku „spotrebujeme“ atomicky, aby sa nedala použiť viackrát, než je povolené
+        $st = db()->prepare('UPDATE ' . t('invites') . ' SET uses = uses + 1 WHERE code = ? AND uses < max_uses AND (expires_at IS NULL OR expires_at > NOW())');
+        $st->execute([$inviteCode]);
+        if ($st->rowCount() !== 1) {
+            $errors[] = 'Pozvánka už nie je platná.';
+        }
+    }
     if (!$errors) {
         $isFirst = (int)db()->query('SELECT COUNT(*) FROM ' . t('users'))->fetchColumn() === 0;
         db()->prepare('INSERT INTO ' . t('users') . ' (username, email, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, NOW())')
@@ -65,12 +80,15 @@ page_head('Registrácia', 'auth-page');
         <h1 class="h3 mt-3 mb-1">Nový účet</h1>
         <p class="text-body-secondary">Po registrácii si môžete zapnúť prihlásenie odtlačkom prsta.</p>
       </div>
-      <?php if (!$open): ?>
+      <?php if (!$open && $mode === 'invite'): ?>
+        <div class="alert alert-warning"><?= $inviteCode !== '' ? 'Pozvánka je neplatná, vypršala alebo už bola použitá.' : 'Registrácia je možná len s pozvánkou. Požiadajte administrátora o odkaz.' ?></div>
+      <?php elseif (!$open): ?>
         <div class="alert alert-warning">Registrácia je momentálne vypnutá administrátorom.</div>
       <?php else: ?>
         <?php foreach ($errors as $err): ?><div class="alert alert-danger"><?= e($err) ?></div><?php endforeach; ?>
         <form method="post">
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <?php if ($invite): ?><input type="hidden" name="invite" value="<?= e($inviteCode) ?>"><div class="alert alert-success py-2 small"><i class="bi bi-envelope-check"></i> Registrujete sa s pozvánkou.</div><?php endif; ?>
           <div class="form-floating mb-2"><input class="form-control" id="username" name="username" value="<?= e($v['username']) ?>" autocomplete="username" required autofocus><label for="username">Používateľské meno</label></div>
           <div class="form-floating mb-2"><input class="form-control" id="email" name="email" type="email" value="<?= e($v['email']) ?>" autocomplete="email"><label for="email">E-mail (nepovinné)</label></div>
           <div class="form-floating mb-2"><input class="form-control" id="password" name="password" type="password" minlength="8" autocomplete="new-password" required><label for="password">Heslo (min. 8 znakov)</label></div>

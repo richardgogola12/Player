@@ -34,6 +34,11 @@
     let json = null;
     try { json = await res.json(); } catch (e) { /* ignore */ }
     if (res.status === 401 && !opts.noRedirect) { if (window.PLAYER_ALLOW_LEAVE) window.PLAYER_ALLOW_LEAVE(); location.href = BASE + 'login.php'; }
+    // citlivá akcia – server chce znova overiť heslo
+    if (res.status === 403 && json && json.reauth && window.PLAYER_REAUTH && !opts.noReauth) {
+      if (await window.PLAYER_REAUTH()) return api(action, data, { ...opts, noReauth: true });
+      const err = new Error('Akcia zrušená – heslo nebolo overené.'); err.status = 403; throw err;
+    }
     if (!res.ok || !json || json.error) {
       const err = new Error((json && json.error) || ('Chyba ' + res.status));
       err.status = res.status;
@@ -143,6 +148,23 @@
       navigator.serviceWorker.register(BASE + 'sw.js', { scope: BASE }).catch(() => {});
     });
   }
+
+  // Potvrdenie formulárov a „vybrať všetko“ (bez vložených onsubmit/onclick – kvôli Content-Security-Policy)
+  document.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement)) return;
+    if (f.dataset.confirm && !window.confirm(f.dataset.confirm)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (f.dataset.busy) {
+      const b = f.querySelector('button[type="submit"], button:not([type])');
+      if (b) setTimeout(() => { b.disabled = true; b.textContent = f.dataset.busy; }, 0);
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const sa = e.target.closest('[data-select-all]');
+    if (sa) { sa.select(); try { navigator.clipboard.writeText(sa.value); toast('Skopírované do schránky', 'success'); } catch (err) { /* ignore */ } }
+    const cb = e.target.closest('[data-check-all]');
+    if (cb) document.querySelectorAll(cb.dataset.checkAll).forEach(c => { c.checked = cb.checked; });
+  });
 
   // PWA inštalácia
   let deferredPrompt = null;

@@ -321,7 +321,7 @@ page_head('Prehrávač', 'app-page');
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toasts"></div>
 <audio id="audio" preload="metadata"></audio>
 
-<script>
+<script nonce="<?= e(csp_nonce()) ?>">
   window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;
   window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin']], JSON_UNESCAPED_UNICODE) ?>;
 </script>

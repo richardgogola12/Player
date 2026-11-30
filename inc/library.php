@@ -189,6 +189,43 @@ function ffprobe_info(string $file): array
     ];
 }
 
+/** Kvóta miesta: 0 = bez obmedzenia. Platí vlastná kvóta používateľa, inak spoločná z nastavení. */
+function user_quota_bytes(int $uid): int
+{
+    $own = setting('quota_' . $uid, '');
+    $mb = $own !== '' && $own !== null ? (float)$own : (float)setting('quota_mb', '0');
+    return $mb > 0 ? (int)($mb * 1048576) : 0;
+}
+
+function user_used_bytes(int $uid): int
+{
+    $st = db()->prepare('SELECT COALESCE(SUM(file_size), 0) FROM ' . t('tracks') . ' WHERE user_id = ?');
+    $st->execute([$uid]);
+    return (int)$st->fetchColumn();
+}
+
+function user_quota_info(int $uid): array
+{
+    return ['limit' => user_quota_bytes($uid), 'used' => user_used_bytes($uid), 'perHour' => (int)setting('uploads_per_hour', '300')];
+}
+
+/** Kontrola pred uložením: kvóta miesta a počet nahratí za hodinu. */
+function upload_allowed(int $uid, int $size): void
+{
+    $perHour = (int)setting('uploads_per_hour', '300');
+    if ($perHour > 0) {
+        $st = db()->prepare('SELECT COUNT(*) FROM ' . t('tracks') . ' WHERE user_id = ? AND created_at > (NOW() - INTERVAL 1 HOUR)');
+        $st->execute([$uid]);
+        if ((int)$st->fetchColumn() >= $perHour) {
+            throw new HttpError('Dosiahli ste limit ' . $perHour . ' nahratých skladieb za hodinu. Skúste neskôr.', 429);
+        }
+    }
+    $limit = user_quota_bytes($uid);
+    if ($limit > 0 && user_used_bytes($uid) + $size > $limit) {
+        throw new HttpError('Nedostatok miesta – vaša kvóta je ' . format_bytes($limit) . ' (použité ' . format_bytes(user_used_bytes($uid)) . ').', 413);
+    }
+}
+
 function handle_upload(int $uid, ?array $file, array $in, ?array $coverFile): array
 {
     if (!$file || !isset($file['error'])) {
@@ -205,6 +242,7 @@ function handle_upload(int $uid, ?array $file, array $in, ?array $coverFile): ar
     if ($file['size'] > upload_limit_bytes()) {
         throw new HttpError('Súbor je príliš veľký.', 422);
     }
+    upload_allowed($uid, (int)$file['size']);
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']) ?: '';
     if (!preg_match('#^(audio/|video/|application/(ogg|octet-stream)$)#', $mime)) {
         throw new HttpError('Súbor nevyzerá ako zvuková nahrávka (' . $mime . ').', 422);

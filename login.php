@@ -18,21 +18,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (too_many_attempts()) {
         $error = 'Príliš veľa neúspešných pokusov. Skúste to o 15 minút.';
     } else {
-        $st = db()->prepare('SELECT id, password_hash FROM ' . t('users') . ' WHERE username = ? OR email = ? LIMIT 1');
+        $st = db()->prepare('SELECT id, username, password_hash FROM ' . t('users') . ' WHERE username = ? OR email = ? LIMIT 1');
         $st->execute([$username, $username]);
         $row = $st->fetch();
-        if ($row && password_verify($password, $row['password_hash'])) {
+        // pokusy počítame aj na účet (nie len na IP), aby sa heslo nedalo hádať z mnohých adries
+        $account = $row ? $row['username'] : $username;
+        if (too_many_attempts($account)) {
+            $error = 'Účet je kvôli veľa neúspešným pokusom dočasne zablokovaný. Skúste to o 15 minút alebo sa prihláste odtlačkom prsta.';
+        } elseif ($row && password_verify($password, $row['password_hash'])) {
             if (password_needs_rehash($row['password_hash'], PASSWORD_DEFAULT)) {
                 db()->prepare('UPDATE ' . t('users') . ' SET password_hash = ? WHERE id = ?')
                     ->execute([password_hash($password, PASSWORD_DEFAULT), $row['id']]);
             }
-            log_attempt($username, true);
+            log_attempt($account, true);
             login_user((int)$row['id']);
             header('Location: ' . base_path());
             exit;
+        } else {
+            log_attempt($account, false);
+            usleep(random_int(200000, 500000));
+            $error = 'Nesprávne meno alebo heslo.';
         }
-        log_attempt($username, false);
-        $error = 'Nesprávne meno alebo heslo.';
     }
 }
 
@@ -67,11 +73,11 @@ page_head('Prihlásenie', 'auth-page');
         </div>
         <button class="btn btn-primary btn-lg w-100"><i class="bi bi-box-arrow-in-right"></i> Prihlásiť sa</button>
       </form>
-      <?php if (registration_open()): ?>
+      <?php if (registration_mode() === 'open'): ?>
         <p class="text-center mt-4 mb-0">Nemáte účet? <a href="<?= e(base_path()) ?>register.php">Zaregistrujte sa</a></p>
       <?php endif; ?>
     </div>
   </div>
 </main>
-<script>window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;</script>
+<script nonce="<?= e(csp_nonce()) ?>">window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;</script>
 <?php page_foot(['assets/js/auth.js']); ?>
