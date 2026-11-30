@@ -431,7 +431,7 @@ kbd { background: var(--pl-surface-2); color: inherit; border: 1px solid var(--b
 body.is-playing .dock-idle { opacity: 0; }
 .dock-note { display: none; margin: 12px 16px 0; border: 1px solid var(--bs-border-color); border-left: 4px solid var(--pl-accent); border-radius: 14px; background: var(--pl-surface); overflow: hidden; }
 @media (min-width: 768px) { .dock-note { margin: 12px 28px 0; } }
-.dock-route .dock-note:not([hidden]) { display: block; }
+.note-route .dock-note:not([hidden]) { display: block; }
 .dock-note.is-next { border-left-color: var(--pl-accent-2); }
 .note-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .note-tab { border: 0; background: transparent; color: var(--bs-secondary-color); border-radius: 999px; padding: 4px 12px; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-size: .9rem; }
@@ -479,15 +479,15 @@ body.is-playing .dock-idle { opacity: 0; }
 
 /* na širokej obrazovke sú poznámky v stĺpci vpravo vedľa zoznamu skladieb */
 @media (min-width: 1280px) {
-  .dock-route.with-note .view, .dock-route.with-note .dock-vis { margin-right: 384px; }
-  .dock-route.with-note .dock-note {
+  .note-route.with-note .view, .note-route.with-note .dock-vis { margin-right: 384px; }
+  .note-route.with-note .dock-note {
     /* nad pripnutou vizualizáciou (z-index 14, poznámky sú v DOM až za ňou), pod horným pásom (15) */
     position: fixed; z-index: 14; top: calc(var(--pl-topbar-h, 63px) + 18px); right: 28px; width: 360px; margin: 0;
     max-height: calc(100vh - var(--pl-topbar-h, 63px) - 18px - var(--pl-player-h) - 24px); display: flex; flex-direction: column; box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
   }
-  .dock-route.with-note .dock-note[hidden] { display: none; }
-  .dock-route.with-note .dock-note-body { max-height: none; flex: 1; min-height: 0; }
-  .dock-route.with-note .dock-note .note-view img { max-height: none; }
+  .note-route.with-note .dock-note[hidden] { display: none; }
+  .note-route.with-note .dock-note-body { max-height: none; flex: 1; min-height: 0; }
+  .note-route.with-note .dock-note .note-view img { max-height: none; }
 }
 @media (max-width: 767.98px) { .dock-note-body { max-height: 190px; padding: 10px 14px; } .note-view img { max-height: 160px; } }
 
@@ -634,3 +634,8 @@ body.is-dragging, body.is-dragging * { user-select: none !important; -webkit-use
 #btn-cast.active, #np-cast.active { color: var(--bs-primary); }
 #btn-cast.connecting i, #np-cast.connecting i { animation: castPulse 1s ease-in-out infinite; }
 @keyframes castPulse { 50% { opacity: .3; } }
+/* pripnutá vizualizácia na užšej obrazovke: poznámky sa držia hneď pod ňou */
+@media (max-width: 1279.98px) {
+  .dock-pinned .note-route .dock-note:not([hidden]) { position: sticky; top: calc(var(--pl-topbar-h, 63px) + var(--pl-dock-h, 0px)); z-index: 13; margin-top: 0; box-shadow: 0 8px 20px rgba(0, 0, 0, .12); }
+  .dock-pinned .note-route .dock-note-body { max-height: 24vh; }
+}

@@ -454,7 +454,8 @@
       playIndex(0, true); P.toast('Fronta hrá znova od začiatku');
       return;
     }
-    const ids = pickMore(action);
+    const ids = plannedMore(action);
+    PLAN.key = '';
     if (!ids.length) { if (auto) audio.pause(); P.toast('Nie je čo ďalej prehrať'); return; }
     if (override) { S.queue.splice(S.qi + 1, S.queue.length, ...ids); S.orig = S.queue.slice(); }
     else { S.queue.push(...ids); S.orig.push(...ids); }
@@ -462,6 +463,13 @@
     S.context = labels[action] || 'Automaticky';
     playIndex(S.qi + 1, true);
     P.toast('Pokračujem: ' + S.context);
+  }
+  /** Pokračovanie vybrané vopred (rovnaké, aké sa potom naozaj prehrá). */
+  const PLAN = { key: '', ids: [] };
+  function plannedMore(mode) {
+    const key = mode + ':' + S.qi + ':' + S.queue[S.qi] + ':' + S.queue.length + ':' + S.tracks.length;
+    if (PLAN.key !== key) { PLAN.key = key; PLAN.ids = pickMore(mode); }
+    return PLAN.ids.filter(id => S.byId.has(id));
   }
   function pickMore(mode) {
     const recent = new Set(S.queue.slice(-150));
@@ -1750,6 +1758,8 @@
   const currentViewTitle = () => viewTitle;
 
   /** Pohľady so zoznamom skladieb – nad nimi je analyzátor, VU meter a poznámky k hranej skladbe. */
+  // výška pripnutej vizualizácie – poznámky sa na užšej obrazovke prilepia hneď pod ňu
+  if (window.ResizeObserver) new ResizeObserver(() => { document.documentElement.style.setProperty('--pl-dock-h', ($('#now-dock').offsetHeight || 0) + 'px'); }).observe($('#now-dock'));
   const DOCK_ROUTES = ['library', 'artist', 'album', 'genre', 'favorites', 'recent', 'playlist', 'smart', 'queue', 'notes', 'offline'];
 
   function parseHash() {
@@ -1784,6 +1794,7 @@
     const searching = q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name);
     $('.main').classList.toggle('dock-route', !!searching || DOCK_ROUTES.includes(route.name));
     $('.main').classList.toggle('on-visualizer', route.name === 'visualizer');
+    $('.main').classList.toggle('note-route', !!searching || DOCK_ROUTES.includes(route.name) || !!(S.prefs.an.pin && S.prefs.an.list && route.name !== 'visualizer'));
     if (window.PlayerAudio) window.PlayerAudio.kick();
     if (searching) { renderSearch(view, q); setActiveNav(); updateOfflineBtns(); return; }
     const fn = VIEWS[route.name] || VIEWS.library;
@@ -2210,12 +2221,21 @@
     notePending.set(id, pr);
     return pr;
   }
-  /** Ktorá skladba bude hrať ako ďalšia (bez zmeny fronty). */
+  /**
+   * Ktorá skladba bude hrať ako ďalšia (bez zmeny fronty). Zohľadní aj „Po tejto skladbe“ a „Keď dohrá fronta“ –
+   * pokračovanie (knižnica, podobné, náhodné…) sa vyberie vopred, aby bolo vidieť poznámku nasledujúcej skladby.
+   */
   function peekNext() {
-    if (!S.queue.length || S.qi < 0 || S.repeat === 'one') return null;
+    if (!S.queue.length || S.qi < 0 || S.repeat === 'one' || S.sleepEndOfTrack) return null;
+    const act = afterThisAction();
+    if (act === 'stop' || act === 'repeat') return null;
+    if (act !== 'next' && END_ACTIONS[act]) { const ids = plannedMore(act); return ids.length ? T(ids[0]) : null; }
     if (S.qi + 1 < S.queue.length) return T(S.queue[S.qi + 1]);
     if (S.repeat === 'all') return T(S.queue[0]);
-    return null;
+    const e = S.prefs.endAction;
+    if (e === 'stop' || !S.tracks.length) return null;
+    if (e === 'repeat') return T(S.queue[0]);
+    const ids = plannedMore(e); return ids.length ? T(ids[0]) : null;
   }
   function refreshNotes() {
     const t = current(), n = peekNext();
@@ -3191,7 +3211,7 @@
           dockNoteCollapsed = !dockNoteCollapsed;
           try { localStorage.setItem('player.dockNote', dockNoteCollapsed ? '0' : '1'); } catch (err) { /* ignore */ }
           renderNote(); break;
-        case 'dock-hide': setPref('an.list', false); P.toast('Vizualizácia je skrytá. Znova ju zapnete v Nastaveniach alebo vo Vizualizácii.'); break;
+        case 'dock-hide': setPref('an.list', false); render(); P.toast('Vizualizácia je skrytá. Znova ju zapnete v Nastaveniach alebo vo Vizualizácii.'); break;
         case 'dock-size': setPref('an.listSize', { s: 'm', m: 'l', l: 's' }[S.prefs.an.listSize] || 'm'); break;
         case 'go-visualizer': navFromOverlay('#visualizer'); break;
         case 'np-download': if (current()) downloadFile(`${BASE}stream.php?id=${current().id}&download=1`); break;
