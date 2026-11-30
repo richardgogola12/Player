@@ -4,17 +4,36 @@ declare(strict_types=1);
 require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/library.php';
 
+require __DIR__ . '/inc/share.php';
+
 $user = current_user();
 session_write_close(); // neblokovať ostatné požiadavky počas streamu
-if (!$user) {
+$id = (int)($_GET['id'] ?? 0);
+$track = null;
+$canDownload = true;
+if ($user) {
+    $sql = 'SELECT * FROM ' . t('tracks') . ' WHERE id = ?' . ($user['is_admin'] ? '' : ' AND user_id = ' . (int)$user['id']);
+    $st = db()->prepare($sql);
+    $st->execute([$id]);
+    $track = $st->fetch();
+} elseif (isset($_GET['share'])) {
+    // verejný odkaz na zdieľanie
+    $share = share_find((string)$_GET['share']);
+    $track = $share ? share_has_track($share, $id) : null;
+    $canDownload = $share && !empty($share['allow_download']);
+} elseif (isset($_GET['sig'])) {
+    // podpísaný dočasný odkaz (Chromecast / AirPlay)
+    $uid = (int)($_GET['u'] ?? 0);
+    if (signed_stream_valid($id, $uid, (int)($_GET['exp'] ?? 0), (string)$_GET['sig'])) {
+        $st = db()->prepare('SELECT * FROM ' . t('tracks') . ' WHERE id = ? AND user_id = ?');
+        $st->execute([$id, $uid]);
+        $track = $st->fetch();
+        $canDownload = false;
+    }
+} else {
     http_response_code(401);
     exit;
 }
-$id = (int)($_GET['id'] ?? 0);
-$sql = 'SELECT * FROM ' . t('tracks') . ' WHERE id = ?' . ($user['is_admin'] ? '' : ' AND user_id = ' . (int)$user['id']);
-$st = db()->prepare($sql);
-$st->execute([$id]);
-$track = $st->fetch();
 $path = $track ? track_path($track) : '';
 if (!$track || !is_file($path)) {
     http_response_code(404);
@@ -51,11 +70,14 @@ header('Content-Type: ' . ($track['mime'] ?: 'application/octet-stream'));
 header('Accept-Ranges: bytes');
 header('Content-Length: ' . ($end - $start + 1));
 header('Cache-Control: private, max-age=86400');
+if (!$user) {
+    header('Access-Control-Allow-Origin: *'); // prijímače Chromecast načítavajú skladbu z inej domény
+}
 header('ETag: "' . md5($track['file_name'] . $size) . '"');
 if ($status === 206) {
     header("Content-Range: bytes $start-$end/$size");
 }
-if (!empty($_GET['download'])) {
+if (!empty($_GET['download']) && $canDownload) {
     $name = ($track['artist'] ? $track['artist'] . ' - ' : '') . $track['title'] . '.' . $track['format'];
     $safe = preg_replace('/[^\w\s.\-()]/u', '_', $name);
     header('Content-Disposition: attachment; filename="' . str_replace('"', '', $safe) . '"; filename*=UTF-8\'\'' . rawurlencode($name));

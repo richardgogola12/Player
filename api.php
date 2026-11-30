@@ -8,6 +8,7 @@ require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/webauthn.php';
 require __DIR__ . '/inc/library.php';
 require __DIR__ . '/inc/notes.php';
+require __DIR__ . '/inc/share.php';
 
 $action = (string)($_GET['action'] ?? '');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -44,6 +45,12 @@ function lyrics_clean(string $s): string
     $s = str_replace(["\r\n", "\r"], "\n", $s);
     $s = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $s) ?? '';
     return trim(mb_substr($s, 0, 200000));
+}
+
+function share_public_url(string $token): string
+{
+    $origin = webauthn_pinned_origin() ?? WebAuthn::requestOrigin();
+    return $origin . base_path() . 'share.php?t=' . rawurlencode($token);
 }
 
 function need_post(string $method): void
@@ -217,6 +224,47 @@ try {
             track_meta_set($id, ['gain' => round($gain, 2), 'peak' => round($peak, 4)]);
             json_out(['ok' => true]);
 
+        // ----- zdieľanie odkazom -----
+        case 'share_create':
+            need_post($method);
+            if (!shares_enabled()) {
+                json_out(['error' => 'Zdieľanie vypol administrátor.'], 403);
+            }
+            $kind = ($input['kind'] ?? '') === 'playlist' ? 'playlist' : 'track';
+            $ref = (int)($input['id'] ?? 0);
+            $kind === 'playlist' ? own_playlist($uid, $ref) : own_track($uid, $ref);
+            $days = (int)($input['days'] ?? 7);
+            $token = substr(preg_replace('/[^A-Za-z0-9]/', '', base64_encode(random_bytes(30))), 0, 24);
+            db()->prepare('INSERT INTO ' . t('shares') . ' (token, user_id, kind, ref_id, allow_download, expires_at, created_at) VALUES (?, ?, ?, ?, ?, '
+                . ($days > 0 ? 'NOW() + INTERVAL ' . min(3650, $days) . ' DAY' : 'NULL') . ', NOW())')
+                ->execute([$token, $uid, $kind, $ref, !empty($input['download']) ? 1 : 0]);
+            json_out(['token' => $token, 'url' => share_public_url($token)]);
+
+        case 'shares':
+            session_write_close();
+            $st = db()->prepare('SELECT s.token, s.kind, s.ref_id, s.allow_download, s.views, s.expires_at, s.created_at,
+                    COALESCE(tr.title, pl.name) AS name, (s.expires_at IS NOT NULL AND s.expires_at <= NOW()) AS expired
+                FROM ' . t('shares') . ' s
+                LEFT JOIN ' . t('tracks') . " tr ON s.kind = 'track' AND tr.id = s.ref_id
+                LEFT JOIN " . t('playlists') . " pl ON s.kind = 'playlist' AND pl.id = s.ref_id
+                WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 200");
+            $st->execute([$uid]);
+            $rows = array_map(fn($r) => $r + ['url' => share_public_url($r['token'])], $st->fetchAll());
+            json_out(['shares' => $rows, 'enabled' => shares_enabled()]);
+
+        case 'share_delete':
+            need_post($method);
+            db()->prepare('DELETE FROM ' . t('shares') . ' WHERE token = ? AND user_id = ?')->execute([(string)($input['token'] ?? ''), $uid]);
+            json_out(['ok' => true]);
+
+        case 'cast_url':
+            // dočasný odkaz pre Chromecast / AirPlay (zariadenie si skladbu stiahne samo, bez prihlásenia)
+            need_post($method);
+            $id = (int)($input['id'] ?? 0);
+            own_track($uid, $id);
+            $origin = WebAuthn::requestOrigin();
+            json_out(['url' => $origin . signed_stream_url($id, $uid), 'cover' => $origin . str_replace('stream.php', 'cover.php', signed_stream_url($id, $uid))]);
+
         case 'lyrics_get':
             session_write_close();
             $id = (int)($_GET['id'] ?? 0);
@@ -288,6 +336,27 @@ try {
             $st = db()->prepare('SELECT h.track_id, h.played_at FROM ' . t('history') . ' h WHERE h.user_id = ? ORDER BY h.played_at DESC, h.id DESC LIMIT 200');
             $st->execute([$uid]);
             json_out(['history' => $st->fetchAll()]);
+
+        case 'stats':
+            // štatistiky počúvania za zvolené obdobie (0 = celé obdobie)
+            session_write_close();
+            $days = max(0, min(3650, (int)($_GET['days'] ?? 30)));
+            $w = 'h.user_id = ?' . ($days ? ' AND h.played_at > (NOW() - INTERVAL ' . $days . ' DAY)' : '');
+            $H = t('history') . ' h JOIN ' . t('tracks') . ' t ON t.id = h.track_id';
+            $q = function (string $sql) use ($uid) { $st = db()->prepare($sql); $st->execute([$uid]); return $st->fetchAll(); };
+            $tot = $q("SELECT COUNT(*) plays, COALESCE(SUM(t.duration), 0) secs, COUNT(DISTINCT h.track_id) tracks, COUNT(DISTINCT t.artist) artists, COUNT(DISTINCT DATE(h.played_at)) days FROM $H WHERE $w")[0];
+            $span = $days ?: max(1, (int)($q("SELECT DATEDIFF(NOW(), MIN(h.played_at)) + 1 d FROM $H WHERE $w")[0]['d'] ?? 1));
+            $perDay = $q("SELECT DATE(h.played_at) d, COUNT(*) c, COALESCE(SUM(t.duration), 0) s FROM $H WHERE $w AND h.played_at > (NOW() - INTERVAL " . min($span, 365) . " DAY) GROUP BY DATE(h.played_at) ORDER BY d");
+            $perHour = $q("SELECT HOUR(h.played_at) hr, COUNT(*) c FROM $H WHERE $w GROUP BY HOUR(h.played_at)");
+            $perDow = $q("SELECT WEEKDAY(h.played_at) wd, COUNT(*) c FROM $H WHERE $w GROUP BY WEEKDAY(h.played_at)");
+            $top = fn(string $col, int $n = 10) => $q("SELECT $col k, COUNT(*) c, COALESCE(SUM(t.duration), 0) s, MIN(t.id) any_id FROM $H WHERE $w GROUP BY $col ORDER BY c DESC, s DESC LIMIT $n");
+            json_out([
+                'days' => $days, 'span' => min($span, 365), 'totals' => array_map('floatval', $tot),
+                'perDay' => array_map(fn($r) => ['d' => $r['d'], 'c' => (int)$r['c'], 's' => (float)$r['s']], $perDay),
+                'perHour' => array_column(array_map(fn($r) => [(int)$r['hr'], (int)$r['c']], $perHour), 1, 0),
+                'perDow' => array_column(array_map(fn($r) => [(int)$r['wd'], (int)$r['c']], $perDow), 1, 0),
+                'topTracks' => $top('h.track_id'), 'topArtists' => $top('t.artist'), 'topAlbums' => $top("CONCAT(t.album, ' · ', t.artist)"), 'topGenres' => $top('t.genre', 8),
+            ]);
 
         case 'history_clear':
             need_post($method);

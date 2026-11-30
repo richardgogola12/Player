@@ -135,6 +135,18 @@ function player_schema(string $p): array
             updated_at DATETIME NOT NULL,
             CONSTRAINT `fk_{$p}tm_tr` FOREIGN KEY (track_id) REFERENCES `{$p}tracks`(id) ON DELETE CASCADE
         ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}shares` (
+            token VARCHAR(40) NOT NULL PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            kind VARCHAR(16) NOT NULL,
+            ref_id INT UNSIGNED NOT NULL,
+            allow_download TINYINT(1) NOT NULL DEFAULT 0,
+            views INT UNSIGNED NOT NULL DEFAULT 0,
+            expires_at DATETIME NULL,
+            created_at DATETIME NOT NULL,
+            KEY idx_user (user_id),
+            CONSTRAINT `fk_{$p}sh_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
         "CREATE TABLE IF NOT EXISTS `{$p}admin_log` (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             user_id INT UNSIGNED NULL,
@@ -145,9 +157,9 @@ function player_schema(string $p): array
     ];
 }
 
-const PLAYER_SCHEMA_VERSION = 4;
+const PLAYER_SCHEMA_VERSION = 5;
 
 function player_table_names(): array
 {
-    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta'];
+    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta', 'shares'];
 }

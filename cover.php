@@ -4,6 +4,8 @@ declare(strict_types=1);
 require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/library.php';
 
+require __DIR__ . '/inc/share.php';
+
 $user = current_user();
 session_write_close();
 $id = (int)($_GET['id'] ?? 0);
@@ -12,6 +14,12 @@ if ($user && $id) {
     $sql = 'SELECT cover FROM ' . t('tracks') . ' WHERE id = ?' . ($user['is_admin'] ? '' : ' AND user_id = ' . (int)$user['id']);
     $st = db()->prepare($sql);
     $st->execute([$id]);
+    $cover = $st->fetchColumn() ?: null;
+} elseif ($id && isset($_GET['share']) && ($share = share_find((string)$_GET['share'])) && ($tr = share_has_track($share, $id))) {
+    $cover = $tr['cover'] ?: null;
+} elseif ($id && isset($_GET['sig']) && signed_stream_valid($id, (int)($_GET['u'] ?? 0), (int)($_GET['exp'] ?? 0), (string)$_GET['sig'])) {
+    $st = db()->prepare('SELECT cover FROM ' . t('tracks') . ' WHERE id = ? AND user_id = ?');
+    $st->execute([$id, (int)($_GET['u'] ?? 0)]);
     $cover = $st->fetchColumn() ?: null;
 }
 $path = $cover ? cover_dir() . '/' . basename($cover) : null;

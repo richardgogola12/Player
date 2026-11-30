@@ -17,6 +17,7 @@ page_head('Prehrávač', 'app-page');
       <a class="nav-link" href="#genres" data-nav="genres"><i class="bi bi-tags"></i> Žánre</a>
       <a class="nav-link" href="#favorites" data-nav="favorites"><i class="bi bi-heart"></i> Obľúbené</a>
       <a class="nav-link" href="#recent" data-nav="recent"><i class="bi bi-clock-history"></i> Nedávno hrané</a>
+      <a class="nav-link" href="#stats" data-nav="stats"><i class="bi bi-graph-up"></i> Štatistiky</a>
       <a class="nav-link" href="#queue" data-nav="queue"><i class="bi bi-list-ol"></i> Fronta</a>
       <a class="nav-link" href="#notes" data-nav="notes"><i class="bi bi-journal-richtext"></i> Poznámky</a>
       <a class="nav-link" href="#visualizer" data-nav="visualizer"><i class="bi bi-soundwave"></i> Vizualizácia</a>

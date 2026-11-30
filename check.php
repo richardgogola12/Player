@@ -23,7 +23,7 @@ $full = !$configuredEarly || $isAdmin;
 $required = [
     'index.php', 'api.php', 'login.php', 'register.php', 'logout.php', 'stream.php', 'cover.php', 'admin.php',
     'manifest.php', 'sw.js', 'offline.html', '.htaccess',
-    'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/webauthn.php', 'inc/schema.php', 'inc/cleanup.php', 'inc/updater.php', 'inc/notes.php', 'inc/security.php', 'note_image.php',
+    'inc/bootstrap.php', 'inc/layout.php', 'inc/library.php', 'inc/webauthn.php', 'inc/schema.php', 'inc/cleanup.php', 'inc/updater.php', 'inc/notes.php', 'inc/security.php', 'inc/share.php', 'share.php', 'note_image.php',
     'assets/css/app.css', 'assets/js/common.js', 'assets/js/app.js', 'assets/js/auth.js', 'assets/js/visual.js', 'assets/js/offline.js',
     'assets/vendor/bootstrap/bootstrap.min.css', 'assets/vendor/bootstrap/bootstrap.bundle.min.js',
     'assets/vendor/bootstrap-icons/bootstrap-icons.min.css', 'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2',
@@ -78,7 +78,7 @@ if ($configured) {
         $add('Inštalácia', 'Pripojenie k databáze', true);
         $prefix = preg_replace('/[^A-Za-z0-9_]/', '', $c['db_prefix'] ?? 'player_');
         $tables = $pdo->query("SHOW TABLES LIKE '" . str_replace('_', '\\_', $prefix) . "%'")->fetchAll(PDO::FETCH_COLUMN);
-        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta'] as $t) {
+        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta', 'shares'] as $t) {
             $add('Inštalácia', "Tabuľka {$prefix}{$t}", in_array($prefix . $t, $tables, true));
         }
     } catch (Throwable $e) {
