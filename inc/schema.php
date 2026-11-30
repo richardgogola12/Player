@@ -127,6 +127,14 @@ function player_schema(string $p): array
             expires_at DATETIME NULL,
             created_at DATETIME NOT NULL
         ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}track_meta` (
+            track_id INT UNSIGNED NOT NULL PRIMARY KEY,
+            gain DECIMAL(6,2) NULL,
+            peak DECIMAL(7,4) NULL,
+            lyrics MEDIUMTEXT NULL,
+            updated_at DATETIME NOT NULL,
+            CONSTRAINT `fk_{$p}tm_tr` FOREIGN KEY (track_id) REFERENCES `{$p}tracks`(id) ON DELETE CASCADE
+        ) $opt",
         "CREATE TABLE IF NOT EXISTS `{$p}admin_log` (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             user_id INT UNSIGNED NULL,
@@ -137,9 +145,9 @@ function player_schema(string $p): array
     ];
 }
 
-const PLAYER_SCHEMA_VERSION = 3;
+const PLAYER_SCHEMA_VERSION = 4;
 
 function player_table_names(): array
 {
-    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites'];
+    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta'];
 }

@@ -1,5 +1,5 @@
 /* Service worker – PWA: celá aplikácia funguje aj bez internetu (shell, dáta knižnice, uložené skladby). */
-const VERSION = 'player-v1.7.0';
+const VERSION = 'player-v1.8.0';
 const MUSIC = 'player-music';   // skladby uložené na offline počúvanie (nemaže sa pri aktualizácii)
 const DATA = 'player-data';     // posledná známa knižnica, poznámky, stránka prehrávača
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
@@ -25,7 +25,7 @@ const STATIC = [
 ].map(p => SCOPE + p);
 const SHELL_KEY = SCOPE + 'index.php';
 /** GET akcie API, ktorých poslednú odpoveď si pamätáme pre offline režim. */
-const CACHED_API = ['state', 'tracks', 'playlists', 'history', 'note_get'];
+const CACHED_API = ['state', 'tracks', 'playlists', 'history', 'note_get', 'lyrics_get'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then(c => Promise.all(STATIC.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
@@ -96,7 +96,7 @@ self.addEventListener('fetch', (e) => {
   if (path.endsWith('/api.php')) {
     const action = url.searchParams.get('action');
     if (!CACHED_API.includes(action)) return;
-    const key = SCOPE + 'api.php?action=' + action + (action === 'note_get' ? '&id=' + url.searchParams.get('id') : '');
+    const key = SCOPE + 'api.php?action=' + action + (action === 'note_get' || action === 'lyrics_get' ? '&id=' + url.searchParams.get('id') : '');
     e.respondWith(networkFirst(req, key, jsonOffline));
     return;
   }

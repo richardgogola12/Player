@@ -38,6 +38,14 @@ function need_reauth(): void
     }
 }
 
+/** Text piesne (obyčajný alebo .lrc s časmi) – len text, max. 200 kB. */
+function lyrics_clean(string $s): string
+{
+    $s = str_replace(["\r\n", "\r"], "\n", $s);
+    $s = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $s) ?? '';
+    return trim(mb_substr($s, 0, 200000));
+}
+
 function need_post(string $method): void
 {
     if ($method !== 'POST') {
@@ -191,7 +199,38 @@ try {
         case 'upload':
             need_post($method);
             session_write_close();
-            json_out(['track' => handle_upload($uid, $_FILES['file'] ?? null, $input, $_FILES['cover'] ?? null)]);
+            $tr = handle_upload($uid, $_FILES['file'] ?? null, $input, $_FILES['cover'] ?? null);
+            $lyr = lyrics_clean((string)($input['lyrics'] ?? ''));
+            if ($lyr !== '') {
+                track_meta_set($tr['id'], ['lyrics' => $lyr]);
+                $tr = get_track($uid, $tr['id']);
+            }
+            json_out(['track' => $tr]);
+
+        case 'track_gain':
+            // výsledok merania hlasitosti (meria prehliadač) – na vyrovnanie hlasitosti skladieb
+            need_post($method);
+            $id = (int)($input['id'] ?? 0);
+            own_track($uid, $id);
+            $gain = max(-24, min(24, (float)($input['gain'] ?? 0)));
+            $peak = max(0, min(10, (float)($input['peak'] ?? 0)));
+            track_meta_set($id, ['gain' => round($gain, 2), 'peak' => round($peak, 4)]);
+            json_out(['ok' => true]);
+
+        case 'lyrics_get':
+            session_write_close();
+            $id = (int)($_GET['id'] ?? 0);
+            own_track($uid, $id);
+            $st = db()->prepare('SELECT lyrics FROM ' . t('track_meta') . ' WHERE track_id = ?');
+            $st->execute([$id]);
+            json_out(['lyrics' => (string)($st->fetchColumn() ?: '')]);
+
+        case 'lyrics_save':
+            need_post($method);
+            $id = (int)($input['id'] ?? 0);
+            own_track($uid, $id);
+            track_meta_set($id, ['lyrics' => lyrics_clean((string)($input['lyrics'] ?? '')) ?: null]);
+            json_out(['ok' => true, 'track' => get_track($uid, $id)]);
 
         case 'track_update':
             need_post($method);

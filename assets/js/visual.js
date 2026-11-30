@@ -5,9 +5,19 @@
   const EQ_BANDS = [60, 230, 910, 3600, 14000];
 
   const Engine = {
-    audio: null, ctx: null, src: null, filters: [], analyser: null, anL: null, anR: null,
+    audio: null, audioB: null, ctx: null, src: null, filters: [], analyser: null, anL: null, anR: null,
+    rgA: null, fadeA: null, rgB: null, fadeB: null,
     built: false,
-    attach(audio) { this.audio = audio; },
+    attach(audio, audioB) { this.audio = audio; this.audioB = audioB || null; },
+    /** Plynulá zmena hlasitosti uzla (prelínanie, vyrovnanie hlasitosti). */
+    ramp(node, value, seconds, from) {
+      if (!node || !this.ctx) return false;
+      const g = node.gain, t = this.ctx.currentTime;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(typeof from === 'number' ? from : g.value, t);
+      if (seconds > 0) g.linearRampToValueAtTime(value, t + seconds); else g.setValueAtTime(value, t);
+      return true;
+    },
     supported() { return !!(window.AudioContext || window.webkitAudioContext); },
     /** Vytvorí audio graf (len raz – prvok audio potom ide cez Web Audio). */
     ensure() {
@@ -16,13 +26,24 @@
         if (!AC || !this.audio) return false;
         this.ctx = new AC();
         this.src = this.ctx.createMediaElementSource(this.audio);
-        let node = this.src;
+        // hlavný prvok: vyrovnanie hlasitosti (ReplayGain) -> prelínanie -> ekvalizér
+        this.rgA = this.ctx.createGain(); this.fadeA = this.ctx.createGain();
+        this.src.connect(this.rgA); this.rgA.connect(this.fadeA);
+        let node = this.fadeA;
         this.filters = EQ_BANDS.map((f, i) => {
           const b = this.ctx.createBiquadFilter();
           b.type = i === 0 ? 'lowshelf' : i === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking';
           b.frequency.value = f; b.Q.value = 1; b.gain.value = 0;
           node.connect(b); node = b; return b;
         });
+        // druhý prvok dohráva koniec predchádzajúcej skladby pri prelínaní
+        if (this.audioB) {
+          try {
+            const srcB = this.ctx.createMediaElementSource(this.audioB);
+            this.rgB = this.ctx.createGain(); this.fadeB = this.ctx.createGain();
+            srcB.connect(this.rgB); this.rgB.connect(this.fadeB); this.fadeB.connect(this.filters[0]);
+          } catch (e) { this.rgB = this.fadeB = null; }
+        }
         this.analyser = this.ctx.createAnalyser();
         this.analyser.fftSize = 4096;
         node.connect(this.analyser);

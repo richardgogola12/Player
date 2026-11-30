@@ -79,7 +79,7 @@ page_head('Prehrávač', 'app-page');
     <section class="dock-note" id="dock-note" hidden aria-label="Poznámky">
       <div class="dock-note-head">
         <i class="bi bi-journal-richtext"></i>
-        <b class="flex-grow-1">Poznámky</b>
+        <b class="flex-grow-1" id="dock-note-title">Poznámky</b>
         <div class="note-tabs" id="note-tabs"></div>
         <button class="btn btn-sm btn-pill btn-outline-secondary" data-action="dock-note-edit"><i class="bi bi-pencil"></i><span class="d-none d-sm-inline"> Upraviť</span></button>
         <button class="btn btn-icon btn-sm" data-action="dock-note-collapse" title="Zbaliť / rozbaliť"><i class="bi bi-chevron-up"></i></button>
@@ -250,6 +250,40 @@ page_head('Prehrávač', 'app-page');
         <select class="form-select mb-3" id="eq-preset"></select>
         <div class="eq-bands" id="eq-bands"></div>
         <p class="small text-body-secondary mt-3 mb-0">Na iPhone môže zapnutý ekvalizér obmedziť prehrávanie na pozadí.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modal-lyrics" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-sm-down">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div class="overflow-hidden"><h5 class="modal-title text-truncate"><i class="bi bi-music-note-list"></i> Text piesne</h5><div class="small text-body-secondary text-truncate" id="lyr-sub"></div></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-lyr="import"><i class="bi bi-file-earmark-arrow-up"></i> Načítať .lrc / .txt</button>
+          <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-lyr="sync"><i class="bi bi-stopwatch"></i> Synchronizovať s hudbou</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-lyr="strip"><i class="bi bi-eraser"></i> Odstrániť časy</button>
+          <input type="file" id="lyr-file" accept=".lrc,.txt,text/plain" hidden>
+        </div>
+        <div class="lyr-sync" id="lyr-sync" hidden>
+          <div class="small text-body-secondary mb-1">Pustite skladbu a v momente, keď začne spievať riadok, ťuknite na <b>Teraz</b> (alebo stlačte Enter).</div>
+          <div class="lyr-sync-now"><div class="small text-body-secondary" id="lyr-sync-prev"></div><div class="fw-bold fs-5" id="lyr-sync-line"></div><div class="small text-body-secondary" id="lyr-sync-next"></div></div>
+          <div class="d-flex gap-2 mt-2 flex-wrap">
+            <button type="button" class="btn btn-outline-secondary" data-lyr="restart"><i class="bi bi-skip-start-fill"></i> Od začiatku</button>
+            <button type="button" class="btn btn-outline-secondary" data-lyr="undo"><i class="bi bi-arrow-counterclockwise"></i> Späť</button>
+            <button type="button" class="btn btn-primary flex-grow-1" data-lyr="mark"><i class="bi bi-hand-index-thumb"></i> Teraz</button>
+            <button type="button" class="btn btn-outline-secondary" data-lyr="sync-done">Hotovo</button>
+          </div>
+        </div>
+        <textarea class="form-control font-monospace lyr-text" id="lyr-text" rows="14" placeholder="Vložte text piesne. Riadky s časom vo formáte [01:23.45] sa budú zvýrazňovať počas prehrávania."></textarea>
+      </div>
+      <div class="modal-footer justify-content-between">
+        <button type="button" class="btn btn-outline-danger" data-lyr="delete"><i class="bi bi-trash"></i></button>
+        <button type="button" class="btn btn-primary" data-lyr="save">Uložiť</button>
       </div>
     </div>
   </div>

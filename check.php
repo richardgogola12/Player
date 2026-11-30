@@ -78,7 +78,7 @@ if ($configured) {
         $add('Inštalácia', 'Pripojenie k databáze', true);
         $prefix = preg_replace('/[^A-Za-z0-9_]/', '', $c['db_prefix'] ?? 'player_');
         $tables = $pdo->query("SHOW TABLES LIKE '" . str_replace('_', '\\_', $prefix) . "%'")->fetchAll(PDO::FETCH_COLUMN);
-        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites'] as $t) {
+        foreach (['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta'] as $t) {
             $add('Inštalácia', "Tabuľka {$prefix}{$t}", in_array($prefix . $t, $tables, true));
         }
     } catch (Throwable $e) {

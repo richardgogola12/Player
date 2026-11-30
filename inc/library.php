@@ -48,6 +48,9 @@ function upload_limit_bytes(): int
     return $limits ? min($limits) : 0;
 }
 
+/** Doplňujúce údaje skladby: vyrovnanie hlasitosti a text (s = synchronizovaný .lrc, t = obyčajný text). */
+const TRACK_META_COLS = "m.gain AS m_gain, CASE WHEN m.lyrics IS NULL OR m.lyrics = '' THEN NULL WHEN m.lyrics REGEXP '\\\\[[0-9]+:[0-9]' THEN 's' ELSE 't' END AS has_lyrics";
+
 function track_row(array $r): array
 {
     return [
@@ -68,14 +71,17 @@ function track_row(array $r): array
         'added' => $r['created_at'],
         'fav' => !empty($r['fav']),
         'note' => !empty($r['has_note']),
+        'gain' => isset($r['m_gain']) && $r['m_gain'] !== null ? (float)$r['m_gain'] : null,
+        'lyrics' => !empty($r['has_lyrics']) ? (str_contains((string)$r['has_lyrics'], 's') ? 'sync' : 'text') : null,
     ];
 }
 
 function list_tracks(int $uid): array
 {
-    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav, (n.track_id IS NOT NULL) AS has_note FROM ' . t('tracks') . ' t
+    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav, (n.track_id IS NOT NULL) AS has_note, ' . TRACK_META_COLS . ' FROM ' . t('tracks') . ' t
         LEFT JOIN ' . t('favorites') . ' f ON f.track_id = t.id AND f.user_id = t.user_id
         LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id
+        LEFT JOIN ' . t('track_meta') . ' m ON m.track_id = t.id
         WHERE t.user_id = ? ORDER BY t.artist, t.album, t.track_no, t.title');
     $st->execute([$uid]);
     return array_map('track_row', $st->fetchAll());
@@ -83,15 +89,25 @@ function list_tracks(int $uid): array
 
 function get_track(int $uid, int $id): array
 {
-    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav, (n.track_id IS NOT NULL) AS has_note FROM ' . t('tracks') . ' t
+    $st = db()->prepare('SELECT t.*, (f.track_id IS NOT NULL) AS fav, (n.track_id IS NOT NULL) AS has_note, ' . TRACK_META_COLS . ' FROM ' . t('tracks') . ' t
         LEFT JOIN ' . t('favorites') . ' f ON f.track_id = t.id AND f.user_id = t.user_id
-        LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id WHERE t.id = ? AND t.user_id = ?');
+        LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id
+        LEFT JOIN ' . t('track_meta') . ' m ON m.track_id = t.id WHERE t.id = ? AND t.user_id = ?');
     $st->execute([$id, $uid]);
     $r = $st->fetch();
     if (!$r) {
         throw new HttpError('Skladba neexistuje.', 404);
     }
     return track_row($r);
+}
+
+/** Uloží doplňujúce údaje skladby (len zadané stĺpce). */
+function track_meta_set(int $id, array $fields): void
+{
+    $cols = array_keys($fields);
+    $sql = 'INSERT INTO ' . t('track_meta') . ' (track_id, ' . implode(', ', $cols) . ', updated_at) VALUES (?' . str_repeat(', ?', count($cols)) . ', NOW())
+        ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(fn($c) => "$c = VALUES($c)", $cols)) . ', updated_at = NOW()';
+    db()->prepare($sql)->execute(array_merge([$id], array_values($fields)));
 }
 
 function own_track(int $uid, int $id): array

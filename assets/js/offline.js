@@ -76,6 +76,7 @@
     const urls = [];
     if (t.cover) urls.push(BASE + 'cover.php?id=' + t.id + '&v=' + t.cover);
     for (const u of urls) await fetch(u, { credentials: 'same-origin' }).catch(() => {});
+    if (t.lyrics) await fetch(BASE + 'api.php?action=lyrics_get&id=' + t.id, { credentials: 'same-origin' }).catch(() => {});
     if (t.note) {
       const r = await fetch(BASE + 'api.php?action=note_get&id=' + t.id, { credentials: 'same-origin' });
       const j = await r.json().catch(() => null);
@@ -110,6 +111,8 @@
     prefs_save: () => 'prefs',
     favorite: (d) => 'fav:' + d.id,
     note_save: (d) => 'note:' + d.id,
+    lyrics_save: (d) => 'lyr:' + d.id,
+    track_gain: (d) => 'gain:' + d.id,
     played: null,
     playlist_add: null,
     playlist_set: (d) => 'pls:' + d.id,
