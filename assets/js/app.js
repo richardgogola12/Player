@@ -44,7 +44,8 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], afterTrack: 'next', exitGuard: 'playing',
+    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], afterTrack: 'next',
+    guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true },
     vu: 'led', vuColors: 'classic',
     an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm', pin: false }
@@ -139,6 +140,11 @@
     if (state.prefs && Object.keys(state.prefs).length) {
       S.prefs = mergePrefs(PREF_DEFAULTS, state.prefs);
       try { localStorage.setItem(PREFS_KEY, JSON.stringify(S.prefs)); } catch (e) { /* ignore */ }
+    }
+    if (state.prefs && state.prefs.protect && !state.prefs.guards && state.prefs.protect.on) {
+      const o = state.prefs.protect;
+      S.prefs.guards = Object.assign({}, S.prefs.guards, { stop: o.stop || 'confirm', skip: o.skip || 'confirm', seek: o.seek || 'confirm', tap: o.tap || 'queue', media: o.media ? 'block' : 'allow' });
+      S.prefs.protect.on = false; savePrefs();
     }
     applyPrefs();
     setTracks(tr.tracks);
@@ -312,37 +318,49 @@
   });
 
   // ------------------------------------------------------------------ ochrana prehrávania
-  /** Keď hrá hudba a ochrana je zapnutá, zastavenie, preskočenie či prepnutie skladby treba potvrdiť (alebo je zakázané). */
+  /**
+   * Každá funkcia má vlastné nastavenie (prefs.guards): povoliť / opýtať sa / zakázať.
+   * Platí, keď hrá hudba (alebo vždy). Zámok 🔒 navyše dočasne zamkne všetko naraz.
+   */
   const PROT = () => S.prefs.protect || {};
-  const locked = () => !!(PROT().on && !audio.paused && current());
+  const G = () => S.prefs.guards || {};
+  const lockOn = () => !!(PROT().on && current());
+  const guardsActive = () => !!(current() && (G().when === 'always' || !audio.paused));
+  const locked = () => lockOn() || guardsActive();
+  const LOCK_MODE = { stop: 'block', skip: 'block', seek: 'block', tap: 'queue', media: 'block', back: 'block', close: 'confirm' };
+  function guardMode(kind) {
+    if (lockOn()) return LOCK_MODE[kind];
+    if (!guardsActive()) return 'allow';
+    return G()[kind] || 'allow';
+  }
   const PROT_TEXT = { stop: 'Naozaj zastaviť prehrávanie?', skip: 'Naozaj preskočiť na inú skladbu?', seek: 'Naozaj pretočiť skladbu?' };
   let protBusy = false;
   async function guard(kind, fn) {
-    if (!locked()) return fn();
-    const mode = PROT()[kind] || 'confirm';
+    const mode = guardMode(kind);
     if (mode === 'allow') return fn();
-    if (mode === 'block') { P.toast('Ochrana prehrávania: táto akcia je zamknutá. Ochranu vypnete podržaním zámku 🔒.', 'warning'); return; }
+    if (mode === 'block') { P.toast(lockOn() ? '🔒 Prehrávač je zamknutý. Odomknete ho podržaním zámku.' : 'Táto akcia je v Nastaveniach → Ochrana prehrávania zakázaná.', 'warning'); return; }
     if (protBusy) return;
     protBusy = true;
     try {
-      const ok = await dialog({ title: '🔒 Ochrana prehrávania', text: PROT_TEXT[kind] || 'Naozaj?', ok: 'Áno' });
+      const ok = await dialog({ title: '🛡️ Ochrana prehrávania', text: PROT_TEXT[kind] || 'Naozaj?', ok: 'Áno' });
       if (ok) fn();
     } finally { protBusy = false; }
   }
   let lastTap = { id: 0, t: 0 };
   /** Ťuknutie na inú skladbu počas prehrávania. */
   async function switchGuard(id, fn) {
-    if (!locked() || (current() && current().id === id)) return fn();
-    const mode = PROT().tap || 'queue';
+    if (current() && current().id === id) return fn();
+    const mode = guardMode('tap');
     if (mode === 'allow') return fn();
+    if (mode === 'block') { P.toast('Prepínanie skladieb počas hrania je v Nastaveniach zakázané.', 'warning'); return; }
     const again = lastTap.id === id && Date.now() - lastTap.t < 1500;
     lastTap = { id, t: Date.now() };
     if (again && mode !== 'confirm') { lastTap = { id: 0, t: 0 }; return fn(); }
     if (mode === 'queue') {
       if (S.queue[S.qi + 1] !== id) addToQueue([id], true);
-      P.toast('🔒 Zaradené ako ďalšia skladba. Ťuknite ešte raz na okamžité prehratie.');
+      P.toast('🛡️ Zaradené ako ďalšia skladba. Ťuknite ešte raz na okamžité prehratie.');
     } else if (mode === 'double') {
-      P.toast('🔒 Ťuknite ešte raz na prehratie tejto skladby.');
+      P.toast('🛡️ Ťuknite ešte raz na prehratie tejto skladby.');
     } else if (mode === 'confirm') {
       const t = T(id);
       if (protBusy) return;
@@ -363,7 +381,7 @@
     <button type="button" class="st-chip" data-action="repeat" data-st="repeat" title="Opakovanie (R)"><i class="bi"></i><span class="st-k">Opakovanie:</span> <b></b></button>
     <button type="button" class="st-chip" data-action="shuffle" data-st="shuffle" title="Náhodné poradie (S)"><i class="bi bi-shuffle"></i><span class="st-k">Náhodne:</span> <b></b></button>
     <div class="dropup st-wrap"><button type="button" class="st-chip" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' data-st="end" title="Čo sa stane, keď dohrá celá fronta"><i class="bi bi-flag"></i><span class="st-k">Koniec fronty:</span> <b></b></button><ul class="dropdown-menu shadow end-menu"></ul></div>
-    <button type="button" class="st-chip" data-st="protect" data-protect-chip title="Ochrana prehrávania – kliknutím zapnete, podržaním vypnete"><i class="bi"></i><span class="st-k">Ochrana:</span> <b></b></button>
+    <button type="button" class="st-chip" data-st="protect" data-protect-chip title="Zámok – kliknutím zamknete všetko, podržaním odomknete"><i class="bi"></i><span class="st-k">Zámok:</span> <b></b></button>
     <button type="button" class="st-chip" data-action="sleep-timer" data-st="sleep" hidden><i class="bi bi-moon-stars"></i> <b></b></button>`;
   $$('.pb-status').forEach(el => { el.innerHTML = statusHtml(); });
   function updateStatus() {
@@ -393,7 +411,7 @@
       timer = setTimeout(() => {
         longDone = true; b.classList.remove('holding');
         S.prefs.protect = Object.assign({}, PROT(), { on: false }); savePrefs(); applyPrefs();
-        P.toast('🔓 Ochrana prehrávania vypnutá');
+        P.toast('🔓 Odomknuté – platia nastavenia ochrany pre jednotlivé funkcie');
         if (navigator.vibrate) navigator.vibrate(20);
       }, 800);
     });
@@ -402,9 +420,9 @@
     document.addEventListener('click', (e) => {
       const b = e.target.closest('[data-protect-chip], [data-protect-btn]'); if (!b) return;
       if (longDone) { longDone = false; return; }
-      if (PROT().on) { P.toast('🔒 Ochrana je zapnutá. Na vypnutie podržte zámok (asi 1 sekundu).'); return; }
+      if (PROT().on) { P.toast('🔒 Zámok je zapnutý. Odomknete ho podržaním (asi 1 sekundu).'); return; }
       S.prefs.protect = Object.assign({}, PROT(), { on: true }); savePrefs(); applyPrefs();
-      P.toast('🔒 Ochrana prehrávania zapnutá – skladbu nezastavíte ani neprepnete omylom');
+      P.toast('🔒 Zamknuté – prehrávanie sa nedá zastaviť, preskočiť ani zavrieť. Odomknete podržaním zámku.');
     });
   })();
 
@@ -693,7 +711,7 @@
     const ms = navigator.mediaSession;
     const h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { /* ignore */ } };
     // pri zapnutej ochrane sa tlačidlá na slúchadlách / zamknutej obrazovke ignorujú
-    const mediaBlocked = () => locked() && PROT().media;
+    const mediaBlocked = () => guardMode('media') === 'block';
     h('play', () => audio.play()); h('pause', () => { if (!mediaBlocked()) audio.pause(); });
     h('previoustrack', () => { if (!mediaBlocked()) prev(true); }); h('nexttrack', () => { if (!mediaBlocked()) next(false, true); });
     h('seekbackward', (d) => { if (!mediaBlocked()) audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); });
@@ -2013,18 +2031,20 @@
             <p class="small text-body-secondary mt-2 mb-0">Tlačidlo <i class="bi bi-repeat"></i> „Opakovať všetko“ má prednosť pred týmto nastavením.</p>
           </div></div>
           <div class="card mb-3"><div class="card-body">
-            <h2 class="h5"><i class="bi bi-lock"></i> Ochrana prehrávania</h2>
-            <p class="small text-body-secondary">Kým hrá hudba, skladba sa nedá omylom zastaviť, preskočiť ani prepnúť. Zapnete ju aj zámkom <i class="bi bi-unlock"></i> v spodnej lište, vypnete podržaním zámku.</p>
-            <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="pf-prot" data-pref="protect.on"><label class="form-check-label fw-semibold" for="pf-prot">Ochrana zapnutá</label></div>
-            <div class="row g-2">
-              <div class="col-sm-6"><label class="small w-100">Zastavenie (pauza)<select class="form-select form-select-sm" data-pref="protect.stop"><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option><option value="allow">Povoliť</option></select></label></div>
-              <div class="col-sm-6"><label class="small w-100">Preskočenie (ďalšia / predchádzajúca)<select class="form-select form-select-sm" data-pref="protect.skip"><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option><option value="allow">Povoliť</option></select></label></div>
-              <div class="col-sm-6"><label class="small w-100">Pretáčanie<select class="form-select form-select-sm" data-pref="protect.seek"><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option><option value="allow">Povoliť</option></select></label></div>
-              <div class="col-sm-6"><label class="small w-100">Ťuknutie na inú skladbu<select class="form-select form-select-sm" data-pref="protect.tap"><option value="queue">Zaradiť ako ďalšiu (2× ťuk = prehrať)</option><option value="double">Prehrať až na dvojité ťuknutie</option><option value="confirm">Opýtať sa</option><option value="allow">Prehrať hneď</option></select></label></div>
+            <h2 class="h5"><i class="bi bi-shield-check"></i> Ochrana prehrávania</h2>
+            <p class="small text-body-secondary">Pre každú funkciu si vyberte, či sa má vykonať hneď, opýtať sa, alebo byť zakázaná.</p>
+            <label class="small w-100 mb-2">Ochrana platí<select class="form-select form-select-sm" data-pref="guards.when"><option value="playing">Len keď hrá hudba</option><option value="always">Vždy (aj keď je pauza)</option></select></label>
+            <div class="guard-list">
+              <div class="guard-row"><div><div class="fw-semibold">Pauza / zastavenie</div></div><select class="form-select form-select-sm" data-pref="guards.stop"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Preskočenie skladby</div><div class="small text-body-secondary">Ďalšia / predchádzajúca</div></div><select class="form-select form-select-sm" data-pref="guards.skip"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Pretáčanie</div><div class="small text-body-secondary">Posuvník a šípky na klávesnici</div></div><select class="form-select form-select-sm" data-pref="guards.seek"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Ťuknutie na inú skladbu</div><div class="small text-body-secondary">V zoznamoch, albumoch, playlistoch</div></div><select class="form-select form-select-sm" data-pref="guards.tap"><option value="allow">Prehrať hneď</option><option value="queue">Zaradiť ako ďalšiu (2× ťuk = prehrať)</option><option value="double">Prehrať až na dvojité ťuknutie</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Tlačidlá na slúchadlách a zamknutej obrazovke</div></div><select class="form-select form-select-sm" data-pref="guards.media"><option value="allow">Povoliť</option><option value="block">Ignorovať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Tlačidlo Späť (zatvorenie aplikácie)</div><div class="small text-body-secondary">Okná a stránky prehrávača zatvára vždy</div></div><select class="form-select form-select-sm" data-pref="guards.back"><option value="allow">Zavrieť hneď</option><option value="double">Stlačiť 2× na zatvorenie</option><option value="block">Nezatvárať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Zatvorenie karty / obnovenie stránky</div><div class="small text-body-secondary">Text otázky určuje prehliadač</div></div><select class="form-select form-select-sm" data-pref="guards.close"><option value="allow">Bez potvrdenia</option><option value="confirm">Opýtať sa</option></select></div>
             </div>
-            <label class="small w-100 mt-2">Ochrana pred zatvorením aplikácie (tlačidlo Späť, zatvorenie karty)<select class="form-select form-select-sm" data-pref="exitGuard"><option value="playing">Keď hrá hudba</option><option value="always">Vždy</option><option value="off">Vypnutá</option></select></label>
-            <div class="form-text mb-1">Pri zapnutom zámku 🔒 platí vždy. Na úplnom začiatku treba Späť stlačiť dvakrát (pri zámku sa opýta).</div>
-            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-prot-media" data-pref="protect.media"><label class="form-check-label" for="pf-prot-media">Ignorovať tlačidlá na slúchadlách a na zamknutej obrazovke</label></div>
+            <div class="alert alert-secondary small mt-3 mb-0"><i class="bi bi-lock-fill"></i> <b>Zámok</b> v pásiku nad prehrávačom navyše jedným klikom zamkne všetko naraz (pauzu, preskočenie, pretáčanie, Späť). Odomknete ho podržaním.
+              <div class="form-check form-switch mt-2 mb-0"><input class="form-check-input" type="checkbox" id="pf-lock" data-pref="protect.on"><label class="form-check-label" for="pf-lock">Zámok zapnutý</label></div></div>
           </div></div>
           <div class="card mb-3"><div class="card-body">
             <h2 class="h5"><i class="bi bi-soundwave"></i> VU meter a analyzátor</h2>
@@ -2121,10 +2141,7 @@
    */
   let leaving = false, skipPops = 0, exitTimer = null;
   window.PLAYER_ALLOW_LEAVE = () => { leaving = true; };
-  const exitGuardOn = () => {
-    const m = S.prefs.exitGuard || 'playing';
-    return m === 'always' || (m === 'playing' && !audio.paused && !!current()) || !!(PROT().on && current());
-  };
+  const exitGuardOn = () => guardMode('back') !== 'allow';
   function downloadFile(url) {
     const a = document.createElement('a'); a.href = url; a.download = ''; a.rel = 'noopener';
     document.body.appendChild(a); a.click(); a.remove();
@@ -2154,9 +2171,9 @@
     if (st.pg !== 'root') return; // bežná navigácia medzi stránkami aplikácie (hashchange to vyrieši)
     // 2) úplný začiatok – odchod z aplikácie
     if (!exitGuardOn()) { leaving = true; history.back(); return; }
-    if (locked()) {
+    if (guardMode('back') === 'block') {
       try { history.pushState({ pg: 'guard' }, ''); } catch (err) { /* ignore */ }
-      P.toast('🔒 Prehrávač je zamknutý. Na zatvorenie najprv vypnite ochranu (podržte zámok).', 'warning', 4000);
+      P.toast(lockOn() ? '🔒 Prehrávač je zamknutý. Na zatvorenie ho najprv odomknite (podržte zámok).' : 'Zatvorenie tlačidlom Späť je v Nastaveniach zakázané.', 'warning', 4000);
       return;
     }
     // prvé stlačenie: upozornenie; ak do 2,5 s príde druhé, prehliadač aplikáciu normálne zatvorí
@@ -2177,7 +2194,7 @@
   });
   // zatvorenie karty / obnovenie stránky počas hrania – prehliadač zobrazí potvrdenie
   window.addEventListener('beforeunload', (e) => {
-    if (leaving || !exitGuardOn()) return;
+    if (leaving || guardMode('close') !== 'confirm') return;
     e.preventDefault(); e.returnValue = '';
   });
   // odkazy mimo aplikácie (napr. Administrácia) – bez potvrdzovania
