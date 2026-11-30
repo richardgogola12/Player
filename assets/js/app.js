@@ -44,7 +44,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], afterTrack: 'next',
+    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], afterTrack: 'next', exitGuard: 'playing',
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true },
     vu: 'led', vuColors: 'classic',
     an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm', pin: false }
@@ -873,7 +873,7 @@
       case 'notes': openNotes(t); break;
       case 'note-view': openNoteView(t); break;
       case 'offline': if (OFF.has(t.id)) OFF.remove([t.id]); else OFF.save([t]); break;
-      case 'download': location.href = `${BASE}stream.php?id=${t.id}&download=1`; break;
+      case 'download': downloadFile(`${BASE}stream.php?id=${t.id}&download=1`); break;
       case 'pl-remove': {
         const pl = S.playlists.find(p => p.id === opts.playlistId); if (!pl) break;
         const idx = opts.index ?? pl.tracks.indexOf(t.id);
@@ -1792,7 +1792,7 @@
     if (OFF.pending()) await OFF.flush();
     if (OFF.ids().length && !window.confirm('Odhlásením sa z tohto zariadenia odstránia aj skladby uložené offline. Pokračovať?')) return;
     await OFF.clearPrivate();
-    f.dataset.ready = '1'; f.submit();
+    f.dataset.ready = '1'; leaving = true; f.submit();
   }));
 
   // ------------------------------------------------------------------ upload
@@ -2022,6 +2022,8 @@
               <div class="col-sm-6"><label class="small w-100">Pretáčanie<select class="form-select form-select-sm" data-pref="protect.seek"><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option><option value="allow">Povoliť</option></select></label></div>
               <div class="col-sm-6"><label class="small w-100">Ťuknutie na inú skladbu<select class="form-select form-select-sm" data-pref="protect.tap"><option value="queue">Zaradiť ako ďalšiu (2× ťuk = prehrať)</option><option value="double">Prehrať až na dvojité ťuknutie</option><option value="confirm">Opýtať sa</option><option value="allow">Prehrať hneď</option></select></label></div>
             </div>
+            <label class="small w-100 mt-2">Ochrana pred zatvorením aplikácie (tlačidlo Späť, zatvorenie karty)<select class="form-select form-select-sm" data-pref="exitGuard"><option value="playing">Keď hrá hudba</option><option value="always">Vždy</option><option value="off">Vypnutá</option></select></label>
+            <div class="form-text mb-1">Pri zapnutom zámku 🔒 platí vždy. Na úplnom začiatku treba Späť stlačiť dvakrát (pri zámku sa opýta).</div>
             <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-prot-media" data-pref="protect.media"><label class="form-check-label" for="pf-prot-media">Ignorovať tlačidlá na slúchadlách a na zamknutej obrazovke</label></div>
           </div></div>
           <div class="card mb-3"><div class="card-body">
@@ -2101,8 +2103,95 @@
   }
 
   // ------------------------------------------------------------------ globálne akcie
-  function openNowPlaying() { $('#now-playing').classList.add('open'); $('#now-playing').setAttribute('aria-hidden', 'false'); document.body.classList.add('np-open'); }
-  function closeNowPlaying() { $('#now-playing').classList.remove('open'); $('#now-playing').setAttribute('aria-hidden', 'true'); document.body.classList.remove('np-open'); }
+  function openNowPlaying() {
+    if ($('#now-playing').classList.contains('open')) return;
+    $('#now-playing').classList.add('open'); $('#now-playing').setAttribute('aria-hidden', 'false'); document.body.classList.add('np-open');
+    pushOverlay();
+  }
+  function closeNowPlaying(fromBack) {
+    if (!$('#now-playing').classList.contains('open')) return;
+    $('#now-playing').classList.remove('open'); $('#now-playing').setAttribute('aria-hidden', 'true'); document.body.classList.remove('np-open');
+    if (fromBack !== true) popOverlay();
+  }
+
+  // ------------------------------------------------------------------ ochrana pred zatvorením aplikácie (tlačidlo Späť, zatvorenie karty)
+  /**
+   * História: [root] → [guard] → #stránky… Tlačidlo Späť najprv zatvorí otvorené okná (každé okno má vlastný záznam),
+   * potom ide po stránkach aplikácie a až na úplnom začiatku (root) sa pýta, či naozaj odísť.
+   */
+  let leaving = false, skipPops = 0, exitTimer = null;
+  window.PLAYER_ALLOW_LEAVE = () => { leaving = true; };
+  const exitGuardOn = () => {
+    const m = S.prefs.exitGuard || 'playing';
+    return m === 'always' || (m === 'playing' && !audio.paused && !!current()) || !!(PROT().on && current());
+  };
+  function downloadFile(url) {
+    const a = document.createElement('a'); a.href = url; a.download = ''; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function pushOverlay() { try { history.pushState({ pg: 'ov' }, ''); } catch (e) { /* ignore */ } }
+  function popOverlay() {
+    if (history.state && history.state.pg === 'ov') { skipPops++; history.back(); }
+  }
+  function openOverlays() {
+    return { modal: document.querySelector('.modal.show'), np: $('#now-playing').classList.contains('open'), ctx: ctxMenu.classList.contains('show') };
+  }
+  if (!history.state || !['guard', 'ov'].includes(history.state.pg)) {
+    try { history.replaceState({ pg: 'root' }, ''); history.pushState({ pg: 'guard' }, ''); } catch (e) { /* ignore */ }
+  }
+  window.addEventListener('popstate', async (e) => {
+    if (skipPops > 0) { skipPops--; return; }
+    const st = e.state || {};
+    // 1) Späť zatvorí otvorené okno
+    const o = openOverlays();
+    if (o.modal || o.np || o.ctx) {
+      if (o.ctx) closeCtx();
+      if (o.modal) { closingByBack = true; const inst = bootstrap.Modal.getInstance(o.modal); if (inst) inst.hide(); }
+      else if (o.np) closeNowPlaying(true);
+      if (st.pg === 'root') { try { history.pushState({ pg: 'guard' }, ''); } catch (err) { /* ignore */ } }
+      return;
+    }
+    if (st.pg !== 'root') return; // bežná navigácia medzi stránkami aplikácie (hashchange to vyrieši)
+    // 2) úplný začiatok – odchod z aplikácie
+    if (!exitGuardOn()) { leaving = true; history.back(); return; }
+    if (locked()) {
+      try { history.pushState({ pg: 'guard' }, ''); } catch (err) { /* ignore */ }
+      P.toast('🔒 Prehrávač je zamknutý. Na zatvorenie najprv vypnite ochranu (podržte zámok).', 'warning', 4000);
+      return;
+    }
+    // prvé stlačenie: upozornenie; ak do 2,5 s príde druhé, prehliadač aplikáciu normálne zatvorí
+    leaving = true;
+    P.toast('Stlačte Späť ešte raz na zatvorenie prehrávača', 'warning', 2500);
+    clearTimeout(exitTimer);
+    exitTimer = setTimeout(() => {
+      leaving = false;
+      if (history.state && history.state.pg === 'root') { try { history.pushState({ pg: 'guard' }, ''); } catch (err) { /* ignore */ } }
+    }, 2500);
+  });
+  // každé otvorené modálne okno má vlastný záznam v histórii, aby ho Späť zatvoril
+  let closingByBack = false;
+  document.addEventListener('shown.bs.modal', () => pushOverlay());
+  document.addEventListener('hidden.bs.modal', () => {
+    if (closingByBack) { closingByBack = false; return; }
+    popOverlay();
+  });
+  // zatvorenie karty / obnovenie stránky počas hrania – prehliadač zobrazí potvrdenie
+  window.addEventListener('beforeunload', (e) => {
+    if (leaving || !exitGuardOn()) return;
+    e.preventDefault(); e.returnValue = '';
+  });
+  // odkazy mimo aplikácie (napr. Administrácia) – bez potvrdzovania
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href]');
+    if (a && !a.getAttribute('href').startsWith('#') && !a.hasAttribute('download') && a.target !== '_blank') leaving = true;
+  }, true);
+  /** Prechod na stránku z okna (prehrávač) – záznam okna v histórii sa nahradí, aby Späť fungovalo prirodzene. */
+  function navFromOverlay(hash) {
+    closeNowPlaying(true);
+    if (history.state && history.state.pg === 'ov') { history.replaceState(null, '', hash); parseHash(); closeCtx(); render(); window.scrollTo(0, 0); }
+    else location.hash = hash;
+  }
+  document.addEventListener('submit', (e) => { if (e.target.matches('form[action$="logout.php"]') && e.target.dataset.ready) leaving = true; }, true);
 
   document.addEventListener('click', async (e) => {
     const pg = e.target.closest('[data-play-group]');
@@ -2125,7 +2214,7 @@
         case 'fav-current': toggleFav(current()); break;
         case 'open-now-playing': if (!e.target.closest('button')) openNowPlaying(); break;
         case 'close-now-playing': closeNowPlaying(); break;
-        case 'go-queue': closeNowPlaying(); location.hash = '#queue'; break;
+        case 'go-queue': navFromOverlay('#queue'); break;
         case 'speed': cycleSpeed(); break;
         case 'sleep-timer': sleepTimer(); break;
         case 'equalizer': openEq(); break;
@@ -2149,8 +2238,8 @@
           renderNote(); break;
         case 'dock-hide': setPref('an.list', false); P.toast('Vizualizácia je skrytá. Znova ju zapnete v Nastaveniach alebo vo Vizualizácii.'); break;
         case 'dock-size': setPref('an.listSize', { s: 'm', m: 'l', l: 's' }[S.prefs.an.listSize] || 'm'); break;
-        case 'go-visualizer': closeNowPlaying(); location.hash = '#visualizer'; break;
-        case 'np-download': if (current()) location.href = `${BASE}stream.php?id=${current().id}&download=1`; break;
+        case 'go-visualizer': navFromOverlay('#visualizer'); break;
+        case 'np-download': if (current()) downloadFile(`${BASE}stream.php?id=${current().id}&download=1`); break;
         case 'play-all': playList(visibleTrackIds(), 0, viewTitle); break;
         case 'shuffle-all': {
           const ids = visibleTrackIds(); if (!ids.length) break;
@@ -2222,7 +2311,7 @@
   let searchT = null;
   $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(render, 150); });
 
-  window.addEventListener('hashchange', () => { parseHash(); closeCtx(); closeNowPlaying(); render(); $('#view').scrollTop = 0; window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { parseHash(); closeCtx(); closeNowPlaying(true); render(); $('#view').scrollTop = 0; window.scrollTo(0, 0); });
 
   // ------------------------------------------------------------------ štart
   const topbar = $('.topbar');

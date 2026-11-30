@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 define('PLAYER_ROOT', dirname(__DIR__));
 define('PLAYER_STORAGE', PLAYER_ROOT . '/storage');
-define('PLAYER_VERSION', '1.5.0');
+define('PLAYER_VERSION', '1.5.1');
 
 /** Formáty, ktoré prijímame pri uploade. native = väčšina prehliadačov ich prehrá bez konverzie. */
 const PLAYER_FORMATS = [

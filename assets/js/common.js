@@ -33,7 +33,7 @@
     }
     let json = null;
     try { json = await res.json(); } catch (e) { /* ignore */ }
-    if (res.status === 401 && !opts.noRedirect) { location.href = BASE + 'login.php'; }
+    if (res.status === 401 && !opts.noRedirect) { if (window.PLAYER_ALLOW_LEAVE) window.PLAYER_ALLOW_LEAVE(); location.href = BASE + 'login.php'; }
     if (!res.ok || !json || json.error) {
       const err = new Error((json && json.error) || ('Chyba ' + res.status));
       err.status = res.status;
