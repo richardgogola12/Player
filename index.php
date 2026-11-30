@@ -94,6 +94,7 @@ page_head('Prehrávač', 'app-page');
 
 <!-- Prehrávač (spodná lišta) -->
 <footer class="player-bar" id="player-bar">
+  <div class="pb-status" id="pb-status" aria-label="Nastavenia prehrávania"></div>
   <div class="pb-progress-mobile d-md-none"><div class="pb-progress-fill" id="mini-progress"></div></div>
   <div class="pb-track" data-action="open-now-playing" role="button" aria-label="Otvoriť prehrávač">
     <img class="pb-cover" id="pb-cover" src="<?= e(base_path()) ?>assets/icons/cover-default.svg" alt="">
@@ -119,10 +120,6 @@ page_head('Prehrávač', 'app-page');
   </div>
   <div class="pb-right d-none d-md-flex">
     <canvas class="pb-vu vis-vu" data-vis="vu" data-orient="v" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
-    <div class="dropup">
-      <button class="btn btn-icon" data-bs-toggle="dropdown" data-after-btn aria-label="Po skončení tejto skladby"><i class="bi bi-signpost-split"></i></button>
-      <ul class="dropdown-menu dropdown-menu-end shadow after-menu"></ul>
-    </div>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -181,12 +178,9 @@ page_head('Prehrávač', 'app-page');
       <button class="btn btn-icon fs-1" data-action="next" title="Ďalšia"><i class="bi bi-skip-end-fill"></i></button>
       <button class="btn btn-icon fs-4" data-action="repeat" id="np-repeat" title="Opakovanie"><i class="bi bi-repeat"></i></button>
     </div>
+    <div class="pb-status np-status" aria-label="Nastavenia prehrávania"></div>
     <div class="np-extra">
       <button class="btn btn-sm btn-pill" data-action="speed" id="np-speed" title="Rýchlosť prehrávania">1×</button>
-      <div class="dropup">
-        <button class="btn btn-sm btn-pill ms-1" data-bs-toggle="dropdown" data-after-btn="label" aria-label="Po skončení tejto skladby"><i class="bi bi-signpost-split"></i></button>
-        <ul class="dropdown-menu shadow after-menu"></ul>
-      </div>
       <div class="d-flex align-items-center gap-2 flex-grow-1 mx-3">
         <i class="bi bi-volume-down"></i>
         <input type="range" class="form-range volume" id="np-volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
