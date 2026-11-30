@@ -158,7 +158,25 @@ try {
 
         case 'tracks':
             session_write_close();
-            json_out(['tracks' => list_tracks($uid)]);
+            $order = array_values(array_filter(array_map('intval', explode(',', (string)setting('order_' . $uid, '')))));
+            json_out(['tracks' => list_tracks($uid), 'order' => $order]);
+
+        case 'order_save':
+            // vlastné poradie skladieb v knižnici (potiahnutím myšou / prstom)
+            need_post($method);
+            $ids = [];
+            foreach ((array)($input['track_ids'] ?? []) as $id) {
+                $id = (int)$id;
+                if ($id > 0) {
+                    $ids[$id] = true;
+                }
+            }
+            $str = implode(',', array_keys($ids));
+            if (strlen($str) > 65000) {
+                json_out(['error' => 'Knižnica je príliš veľká na vlastné poradie.'], 422);
+            }
+            set_setting('order_' . $uid, $str);
+            json_out(['ok' => true]);
 
         case 'upload':
             need_post($method);

@@ -3,6 +3,9 @@
   'use strict';
   const BASE = window.PLAYER_BASE || '/';
 
+  let queueHandler = null;
+  /** Bez internetu môže offline modul niektoré akcie odložiť na neskôr (vráti náhradnú odpoveď). */
+  function setQueueHandler(fn) { queueHandler = fn; }
   async function api(action, data, opts = {}) {
     const init = { method: data === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: {} };
     if (data !== undefined) {
@@ -13,14 +16,32 @@
         init.headers['Content-Type'] = 'application/json';
         init.body = JSON.stringify(data);
       }
+      if (queueHandler && !opts.noQueue && !navigator.onLine) {
+        const q = queueHandler(action, data, null);
+        if (q) return q;
+      }
     }
     const qs = opts.query ? '&' + new URLSearchParams(opts.query).toString() : '';
-    const res = await fetch(BASE + 'api.php?action=' + encodeURIComponent(action) + qs, init);
+    let res;
+    try {
+      res = await fetch(BASE + 'api.php?action=' + encodeURIComponent(action) + qs, init);
+    } catch (e) {
+      const err = new Error(navigator.onLine ? 'Server je nedostupný.' : 'Bez internetu – táto akcia nie je dostupná offline.');
+      err.network = true;
+      if (data !== undefined && queueHandler && !opts.noQueue) { const q = queueHandler(action, data, err); if (q) return q; }
+      throw err;
+    }
     let json = null;
     try { json = await res.json(); } catch (e) { /* ignore */ }
     if (res.status === 401 && !opts.noRedirect) { location.href = BASE + 'login.php'; }
     if (!res.ok || !json || json.error) {
-      throw new Error((json && json.error) || ('Chyba ' + res.status));
+      const err = new Error((json && json.error) || ('Chyba ' + res.status));
+      err.status = res.status;
+      if (res.status === 503 && json && json.offline) {
+        err.network = true;
+        if (data !== undefined && queueHandler && !opts.noQueue) { const q = queueHandler(action, data, err); if (q) return q; }
+      }
+      throw err;
     }
     return json;
   }
@@ -138,5 +159,5 @@
     return true;
   }
 
-  window.Player = { markTheme, BASE, api, b64u, webauthn, toast, setTheme, toggleTheme, installPwa, canInstall: () => !!deferredPrompt };
+  window.Player = { markTheme, BASE, api, setQueueHandler, b64u, webauthn, toast, setTheme, toggleTheme, installPwa, canInstall: () => !!deferredPrompt };
 })();

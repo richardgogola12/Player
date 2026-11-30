@@ -37,15 +37,16 @@
   };
   const audio = $('#audio');
   const STORE_KEY = 'player.state.' + USER.id;
+  const OFF = window.PlayerOffline || { has: () => false, save() {}, remove() {}, clearAll() {}, scan: async () => {}, usage: async () => ({}), status: () => ({}), flush: async () => {}, clearPrivate: async () => {}, pending: () => 0, on() {}, ids: () => [], supported: false };
   const Engine = window.PlayerAudio ? window.PlayerAudio.Engine : null;
   if (Engine) Engine.attach(audio);
 
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true,
+    endAction: 'stop', resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [],
     vu: 'led', vuColors: 'classic',
-    an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm' }
+    an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm', pin: false }
   };
   const PREFS_KEY = 'player.prefs.' + USER.id;
   function mergePrefs(base, extra) {
@@ -87,6 +88,9 @@
     root.classList.toggle('an-np-off', !p.an.np);
     root.classList.toggle('an-list-off', !p.an.list);
     root.setAttribute('data-dock', p.an.listSize);
+    root.classList.toggle('dock-pinned', !!(p.an.pin && p.an.list));
+    const pin = document.getElementById('dock-pin');
+    if (pin) { pin.classList.toggle('active', !!p.an.pin); pin.innerHTML = `<i class="bi ${p.an.pin ? 'bi-pin-angle-fill' : 'bi-pin-angle'}"></i>`; pin.title = p.an.pin ? 'Odopnúť vizualizáciu' : 'Pripnúť – vizualizácia bude vždy viditeľná'; }
     if (S.loaded) renderNote();
     if (!audio.paused) ensureEq();
     if (window.PlayerAudio) window.PlayerAudio.kick();
@@ -113,6 +117,7 @@
   }
 
   function saveState() {
+    if (S.loaded) refreshNotes();
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         queue: S.queue, orig: S.orig, qi: S.qi, pos: audio.currentTime || 0, vol: audio.volume, muted: audio.muted,
@@ -135,6 +140,7 @@
     }
     applyPrefs();
     setTracks(tr.tracks);
+    S.customOrder = Array.isArray(tr.order) ? tr.order : [];
     S.playlists = pl.playlists;
     S.loaded = true;
   }
@@ -142,7 +148,7 @@
     S.tracks = list;
     S.byId = new Map(list.map(t => [t.id, t]));
   }
-  async function reloadTracks() { setTracks((await P.api('tracks')).tracks); }
+  async function reloadTracks() { const r = await P.api('tracks'); setTracks(r.tracks); if (Array.isArray(r.order)) S.customOrder = r.order; }
   async function reloadPlaylists() { S.playlists = (await P.api('playlists')).playlists; renderSidePlaylists(); }
 
   const T = (id) => S.byId.get(id);
@@ -177,6 +183,14 @@
 
   function playIndex(i, autoplay = true, startAt = 0) {
     if (i < 0 || i >= S.queue.length) return;
+    if (autoplay && !navigator.onLine && !OFF.has(S.queue[i])) {
+      let j = i;
+      while (j < S.queue.length && !OFF.has(S.queue[j])) j++;
+      if (j >= S.queue.length) { P.toast('Bez internetu sa dajú prehrať len skladby uložené offline.', 'warning', 5000); return; }
+      P.toast('Preskočené skladby, ktoré nie sú uložené offline.', 'warning');
+      i = j;
+    }
+    if (S.queue[i] !== S.queue[S.qi]) S.afterThis = '';
     S.qi = i;
     const t = current();
     if (!t) return;
@@ -203,8 +217,21 @@
     if (audio.paused) { ensureEq(); audio.play().catch(() => {}); } else audio.pause();
   }
 
+  /** Čo sa stane po dohraní aktuálnej skladby: jednorazovo (S.afterThis) alebo uložené pre skladbu (prefs.trackEnd). */
+  function afterThisAction() {
+    const t = current(); if (!t) return 'next';
+    return S.afterThis || (S.prefs.trackEnd && S.prefs.trackEnd[t.id]) || 'next';
+  }
   function next(auto = false) {
     if (!S.queue.length) return;
+    if (auto) {
+      const act = afterThisAction();
+      S.afterThis = '';
+      if (act === 'repeat') { audio.currentTime = 0; audio.play(); updateAfterBtns(); return; }
+      if (act === 'stop') { audio.pause(); audio.currentTime = 0; updateAfterBtns(); P.toast('Zastavené po skladbe (nastavenie „Po tejto skladbe“)'); return; }
+      if (END_ACTIONS[act]) { S.autoAdvance = true; afterEnd(true, act); return; }
+      S.autoAdvance = true;
+    }
     if (auto && S.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
     if (auto && S.sleepEndOfTrack) { S.sleepEndOfTrack = false; updateSleepLabel(); audio.pause(); return; }
     if (S.qi + 1 < S.queue.length) playIndex(S.qi + 1, true);
@@ -216,6 +243,61 @@
     }
   }
 
+  const AFTER_BASE = { next: ['bi-skip-end', 'Pokračovať ďalšou vo fronte'], stop: ['bi-stop-circle', 'Zastaviť'], repeat: ['bi-repeat-1', 'Prehrať túto skladbu znova'] };
+  const AFTER_MORE = { library: 'ďalšie z knižnice', similar: 'podobné skladby', random: 'náhodné skladby', favorites: 'náhodné obľúbené', unplayed: 'ešte nepočúvané' };
+  function afterLabel(act) { return AFTER_BASE[act] ? AFTER_BASE[act][1] : 'Potom ' + (AFTER_MORE[act] || act); }
+  function updateAfterBtns() {
+    const act = afterThisAction(), t = current();
+    const saved = !!(t && S.prefs.trackEnd && S.prefs.trackEnd[t.id]);
+    $$('[data-after-btn]').forEach(b => {
+      b.classList.toggle('active', act !== 'next');
+      b.innerHTML = `<i class="bi ${act === 'stop' ? 'bi-stop-circle' : act === 'repeat' ? 'bi-repeat-1' : 'bi-signpost-split'}"></i>` + (b.dataset.afterBtn === 'label' && act !== 'next' ? ` <span>${esc(afterLabel(act))}</span>` : '');
+      b.title = 'Po skončení tejto skladby: ' + afterLabel(act) + (saved ? ' (uložené pre túto skladbu)' : '');
+    });
+  }
+  function fillAfterMenu(menu) {
+    const act = afterThisAction(), t = current();
+    const saved = !!(t && S.prefs.trackEnd && S.prefs.trackEnd[t.id]);
+    const item = (k, icon, label) => `<li><button class="dropdown-item${k === act ? ' active' : ''}" data-after="${k}"><i class="bi ${icon}"></i> ${esc(label)}</button></li>`;
+    menu.innerHTML = `<li><h6 class="dropdown-header">Po skončení tejto skladby${t ? ': ' + esc(t.title) : ''}</h6></li>`
+      + Object.entries(AFTER_BASE).map(([k, [i, l]]) => item(k, i, l)).join('')
+      + '<li><hr class="dropdown-divider"></li>'
+      + Object.entries(AFTER_MORE).map(([k, l]) => item(k, 'bi-shuffle', 'Potom ' + l)).join('')
+      + `<li><hr class="dropdown-divider"></li><li><label class="dropdown-item d-flex gap-2 align-items-center"><input type="checkbox" class="form-check-input m-0" data-after-remember${saved ? ' checked' : ''}${t ? '' : ' disabled'}> Pamätať pre túto skladbu</label></li>`
+      + `<li><div class="dropdown-item-text small text-body-secondary">Keď dohrá celá fronta: ${esc(END_ACTIONS[S.prefs.endAction] || '')} – <a href="#settings">zmeniť</a></div></li>`;
+  }
+  document.addEventListener('show.bs.dropdown', (e) => {
+    const menu = e.target.parentElement && e.target.parentElement.querySelector('.after-menu');
+    if (menu) fillAfterMenu(menu);
+  });
+  document.addEventListener('click', (e) => {
+    const menu = e.target.closest('.after-menu'); if (!menu) return;
+    const t = current();
+    const rem = e.target.closest('[data-after-remember]');
+    if (rem) {
+      e.stopPropagation();
+      if (!t) return;
+      const tes = Object.assign({}, S.prefs.trackEnd || {});
+      if (rem.checked) { const a = afterThisAction(); if (a === 'next') { delete tes[t.id]; } else tes[t.id] = a; S.afterThis = ''; }
+      else delete tes[t.id];
+      setPref('trackEnd', tes); updateAfterBtns(); fillAfterMenu(menu);
+      if (rem.checked && afterThisAction() === 'next') P.toast('Najprv vyberte, čo sa má stať po tejto skladbe');
+      return;
+    }
+    const b = e.target.closest('[data-after]'); if (!b) return;
+    const a = b.dataset.after;
+    const remember = menu.querySelector('[data-after-remember]');
+    if (t && remember && remember.checked) {
+      const tes = Object.assign({}, S.prefs.trackEnd || {});
+      if (a === 'next') delete tes[t.id]; else tes[t.id] = a;
+      S.afterThis = ''; setPref('trackEnd', tes);
+    } else {
+      S.afterThis = a === 'next' && t && S.prefs.trackEnd && S.prefs.trackEnd[t.id] ? 'next' : (a === 'next' ? '' : a);
+    }
+    updateAfterBtns();
+    P.toast('Po tejto skladbe: ' + afterLabel(a));
+  });
+
   const END_ACTIONS = {
     stop: 'Zastaviť prehrávanie',
     repeat: 'Prehrať frontu znova od začiatku',
@@ -226,8 +308,8 @@
     unplayed: 'Pokračovať skladbami, ktoré som ešte nepočúval'
   };
   /** Čo sa stane, keď dohrá posledná skladba vo fronte. */
-  function afterEnd(auto) {
-    const action = S.prefs.endAction;
+  function afterEnd(auto, override) {
+    const action = override || S.prefs.endAction;
     if (action === 'stop' || !S.tracks.length) {
       if (auto) { audio.pause(); audio.currentTime = 0; } else P.toast('Koniec fronty');
       return;
@@ -239,7 +321,8 @@
     }
     const ids = pickMore(action);
     if (!ids.length) { if (auto) audio.pause(); P.toast('Nie je čo ďalej prehrať'); return; }
-    S.queue.push(...ids); S.orig.push(...ids);
+    if (override) { S.queue.splice(S.qi + 1, S.queue.length, ...ids); S.orig = S.queue.slice(); }
+    else { S.queue.push(...ids); S.orig.push(...ids); }
     const labels = { library: 'Knižnica', similar: 'Podobné skladby', random: 'Náhodný výber', favorites: 'Obľúbené (náhodne)', unplayed: 'Nepočúvané' };
     S.context = labels[action] || 'Automaticky';
     playIndex(S.qi + 1, true);
@@ -355,7 +438,16 @@
     $('#np-context').textContent = S.context ? 'Hrá z: ' + S.context : 'Práve hrá';
     document.title = t ? `${t.title} – ${t.artist || ''}` : 'Prehrávač';
     updateFav();
-    loadCurrentNote();
+    refreshNotes();
+    updateAfterBtns();
+    if (S.autoAdvance && S.prefs.followCurrent && t) {
+      const row = $(`.track-row[data-id="${t.id}"]`);
+      if (row) {
+        const r = row.getBoundingClientRect();
+        if (r.top < 120 || r.bottom > window.innerHeight - 110) row.scrollIntoView({ block: 'center', behavior: S.prefs.animations ? 'smooth' : 'auto' });
+      }
+    }
+    S.autoAdvance = false;
     $$('.track-row').forEach(r => r.classList.toggle('playing', !!(t && +r.dataset.id === t.id)));
     if ('mediaSession' in navigator && t) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -446,6 +538,40 @@
     });
   }
   bindSeek($('#seek')); bindSeek($('#np-seek'));
+
+  /** Bublina s časom nad posuvníkom – pri prejdení myšou aj pri ťahaní prstom. */
+  const seekTip = document.createElement('div');
+  seekTip.className = 'seek-tip'; seekTip.hidden = true;
+  document.body.appendChild(seekTip);
+  let tipHide = null;
+  function showSeekTip(el, ratio) {
+    const d = audio.duration;
+    if (!d || !isFinite(d)) { seekTip.hidden = true; return; }
+    ratio = Math.max(0, Math.min(1, ratio));
+    const r = el.getBoundingClientRect();
+    const thumb = 14, x = r.left + thumb / 2 + ratio * (r.width - thumb);
+    seekTip.innerHTML = `<b>${fmtTime(ratio * d)}</b><span> / ${fmtTime(d)}</span>`;
+    seekTip.hidden = false;
+    const w = seekTip.offsetWidth;
+    seekTip.style.left = Math.max(6, Math.min(window.innerWidth - w - 6, x - w / 2)) + 'px';
+    seekTip.style.top = (r.top - seekTip.offsetHeight - 8) + 'px';
+    seekTip.style.setProperty('--arrow', (x - parseFloat(seekTip.style.left)) + 'px');
+    clearTimeout(tipHide);
+  }
+  const hideSeekTip = (delay = 0) => { clearTimeout(tipHide); tipHide = setTimeout(() => { seekTip.hidden = true; }, delay); };
+  [$('#seek'), $('#np-seek')].forEach(el => {
+    let down = false;
+    const fromPointer = (e) => { const r = el.getBoundingClientRect(); return (e.clientX - r.left - 7) / (r.width - 14); };
+    el.addEventListener('pointermove', (e) => { if (!down) showSeekTip(el, fromPointer(e)); });
+    el.addEventListener('pointerdown', (e) => { down = true; showSeekTip(el, fromPointer(e)); });
+    el.addEventListener('input', () => showSeekTip(el, el.value / 1000));
+    el.addEventListener('pointerleave', () => { if (!down) hideSeekTip(); });
+    const up = () => { if (down) { down = false; hideSeekTip(900); } };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('change', () => hideSeekTip(900));
+    el.addEventListener('touchend', () => hideSeekTip(900), { passive: true });
+  });
+  window.addEventListener('scroll', () => hideSeekTip(), true);
   [$('#volume'), $('#np-volume')].forEach(el => el.addEventListener('input', () => {
     audio.volume = +el.value; audio.muted = audio.volume === 0; saveState();
   }));
@@ -586,7 +712,9 @@
       ['-'],
       ['artist', 'bi-person', 'Prejsť na interpreta'],
       ['album', 'bi-disc', 'Prejsť na album'],
-      ['notes', 'bi-journal-richtext', ctxTrack.note ? 'Poznámky' : 'Pridať poznámky'],
+      ...(ctxTrack.note ? [['note-view', 'bi-journal-text', 'Zobraziť poznámku']] : []),
+      ['notes', 'bi-journal-richtext', ctxTrack.note ? 'Upraviť poznámky' : 'Pridať poznámky'],
+      ['offline', OFF.has(ctxTrack.id) ? 'bi-cloud-minus' : 'bi-cloud-arrow-down', OFF.has(ctxTrack.id) ? 'Odstrániť z offline' : 'Uložiť offline'],
       ['edit', 'bi-pencil', 'Upraviť údaje'],
       ['download', 'bi-download', 'Stiahnuť'],
       ['-'],
@@ -627,6 +755,8 @@
       case 'album': location.hash = '#album/' + encodeURIComponent(albumKey(t)); break;
       case 'edit': editTrack(t); break;
       case 'notes': openNotes(t); break;
+      case 'note-view': openNoteView(t); break;
+      case 'offline': if (OFF.has(t.id)) OFF.remove([t.id]); else OFF.save([t]); break;
       case 'download': location.href = `${BASE}stream.php?id=${t.id}&download=1`; break;
       case 'pl-remove': {
         const pl = S.playlists.find(p => p.id === opts.playlistId); if (!pl) break;
@@ -671,7 +801,7 @@
   let pickIds = [];
   function pickPlaylist(ids) {
     pickIds = ids;
-    $('#pl-pick').innerHTML = S.playlists.length ? S.playlists.map(p => `<button class="list-group-item list-group-item-action d-flex justify-content-between" data-pl="${p.id}">
+    $('#pl-pick').innerHTML = S.playlists.length ? orderedPlaylists().map(p => `<button class="list-group-item list-group-item-action d-flex justify-content-between" data-pl="${p.id}">
       <span><i class="bi bi-music-note-list me-2"></i>${esc(p.name)}</span><span class="text-body-secondary small">${p.tracks.length}</span></button>`).join('')
       : '<div class="text-body-secondary small">Zatiaľ nemáte žiadny playlist.</div>';
     bootstrap.Modal.getOrCreateInstance('#modal-playlist').show();
@@ -681,6 +811,12 @@
     const pl = S.playlists.find(p => p.id === +b.dataset.pl);
     const r = await P.api('playlist_add', { id: +b.dataset.pl, track_ids: pickIds });
     bootstrap.Modal.getInstance('#modal-playlist').hide();
+    if (r.queued) {
+      if (pl && Array.isArray(pl.tracks)) pickIds.forEach(id => { if (!pl.tracks.includes(id)) pl.tracks.push(id); });
+      P.toast(`Pridané do „${pl ? pl.name : 'playlistu'}“ – odošle sa po pripojení k internetu`);
+      if (route.name === 'playlist') render();
+      return;
+    }
     await reloadPlaylists();
     P.toast(`Pridané do „${pl ? pl.name : 'playlistu'}“ (${r.added})`);
     if (route.name === 'playlist') render();
@@ -764,6 +900,11 @@
       case 'plays': return s.sort((a, b) => b.plays - a.plays);
       case 'duration': return s.sort((a, b) => b.duration - a.duration);
       case 'year': return s.sort((a, b) => (b.year || 0) - (a.year || 0));
+      case 'custom': {
+        const pos = new Map((S.customOrder || []).map((id, i) => [id, i]));
+        const known = s.filter(t => pos.has(t.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
+        return known.concat(sortTracks(s.filter(t => !pos.has(t.id)), 'added'));
+      }
       default: return s.sort((a, b) => cmp(a.artist || '￿', b.artist || '￿') || cmp(a.album, b.album) || (a.track_no || 999) - (b.track_no || 999) || cmp(a.title, b.title));
     }
   }
@@ -772,16 +913,85 @@
   const favIcon = (t) => `<i class="bi ${t.fav ? 'bi-heart-fill' : 'bi-heart'}"></i>`;
   let listState = null;
 
+  /**
+   * Zmena poradia potiahnutím (myš aj dotyk). Prvky sa presúvajú naživo, po pustení sa zavolá onDrop(novéPoradie).
+   * Funguje pre zoznamy aj mriežky.
+   */
+  function sortable(container, { item, handle, onDrop }) {
+    if (container._sortable) return;
+    container._sortable = true;
+    let justDragged = false;
+    container.addEventListener('click', (e) => {
+      if (justDragged || e.target.closest(handle)) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
+    container.addEventListener('pointerdown', (e) => {
+      const h = e.target.closest(handle);
+      if (!h || !container.contains(h) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const el = h.closest(item); if (!el || el.parentElement !== container.querySelector(item).parentElement) return;
+      e.preventDefault();
+      const parent = el.parentElement;
+      const before = [...parent.children];
+      let x = e.clientX, y = e.clientY, moved = false;
+      el.classList.add('dragging'); document.body.classList.add('is-dragging');
+      const scroller = (() => { let n = parent; while (n && n !== document.body) { const st = getComputedStyle(n); if (/(auto|scroll)/.test(st.overflowY) && n.scrollHeight > n.clientHeight) return n; n = n.parentElement; } return null; })();
+      const place = () => {
+        for (const s of parent.querySelectorAll(':scope > ' + item)) {
+          if (s === el) continue;
+          const r = s.getBoundingClientRect();
+          if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+          const after = el.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING;
+          if (after) s.after(el); else s.before(el);
+          moved = true;
+          if (navigator.vibrate && e.pointerType === 'touch') navigator.vibrate(5);
+          break;
+        }
+      };
+      const timer = setInterval(() => {
+        const edge = 70, bottomEdge = window.innerHeight - (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--pl-player-h')) || 84) - 60;
+        let dy = 0;
+        if (scroller) {
+          const r = scroller.getBoundingClientRect();
+          if (y < r.top + 30) dy = -8; else if (y > r.bottom - 30) dy = 8;
+          if (dy) { scroller.scrollTop += dy; place(); }
+          return;
+        }
+        if (y < edge + 60) dy = -Math.ceil((edge + 60 - y) / 6);
+        else if (y > bottomEdge) dy = Math.ceil((y - bottomEdge) / 6);
+        if (dy) { window.scrollBy(0, Math.max(-18, Math.min(18, dy))); place(); }
+      }, 16);
+      const move = (ev) => { x = ev.clientX; y = ev.clientY; place(); };
+      const end = () => {
+        clearInterval(timer);
+        document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', end);
+        el.classList.remove('dragging'); document.body.classList.remove('is-dragging');
+        justDragged = true; setTimeout(() => { justDragged = false; }, 50);
+        const after = [...parent.children];
+        if (moved && after.some((n, i) => n !== before[i])) onDrop([...parent.querySelectorAll(':scope > ' + item)]);
+      };
+      // poslucháče na dokumente – prvok sa počas ťahania presúva v DOM, takže by stratil zachytenie ukazovateľa
+      document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+    });
+  }
+
+  /** Playlisty v poradí, ktoré si používateľ nastavil potiahnutím. */
+  function orderedPlaylists() {
+    const pos = new Map((S.prefs.plOrder || []).map((id, i) => [id, i]));
+    return S.playlists.slice().sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e6 + a.id) - (pos.has(b.id) ? pos.get(b.id) : 1e6 + b.id));
+  }
+  const savePlOrder = (els, attr) => { S.prefs.plOrder = els.map(n => +n.dataset[attr]); savePrefs(); };
+
   function trackRowHtml(t, i, opts) {
     const cur = current();
     const unsupported = !canPlay(t);
-    return `<div class="track-row${cur && cur.id === t.id ? ' playing' : ''}" data-id="${t.id}" data-i="${i}" role="button" tabindex="0">
+    return `<div class="track-row${cur && cur.id === t.id ? ' playing' : ''}${OFF.has(t.id) ? ' off-saved' : ''}" data-id="${t.id}" data-i="${i}" role="button" tabindex="0">
+      ${opts.sortable ? '<span class="tr-drag" data-drag title="Potiahnutím zmeníte poradie" aria-hidden="true"><i class="bi bi-grip-vertical"></i></span>' : ''}
       <div class="tr-num">${opts.numbers ? (opts.numbers === 'track' ? (t.track_no || '–') : i + 1) : ''}<i class="bi bi-play-fill"></i><span class="eq-anim"><span></span><span></span><span></span></span></div>
       <img class="tr-cover" loading="lazy" src="${esc(coverUrl(t))}" alt="">
       <div class="tr-main"><div class="tr-title text-truncate">${esc(t.title)}${unsupported ? ' <span class="badge text-bg-warning" title="Prehliadač tento formát možno neprehrá">' + esc(t.format) + '</span>' : ''}</div>
         <div class="tr-sub text-truncate">${esc(t.artist || 'Neznámy interpret')}<span class="d-md-none">${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>
       <div class="tr-album d-none d-md-block text-truncate">${esc(t.album)}</div>
-      ${t.note ? `<button class="btn btn-icon note-btn" data-note-open title="Poznámky"><i class="bi bi-journal-text"></i></button>` : ''}
+      ${OFF.has(t.id) ? '<i class="bi bi-cloud-check-fill tr-off" title="Uložené offline"></i>' : ''}
+      ${t.note ? `<button class="btn btn-icon note-btn" data-note-open title="Zobraziť poznámku"><i class="bi bi-journal-text"></i></button>` : ''}
       <button class="btn btn-icon fav-btn${t.fav ? ' on' : ''}" data-fav aria-label="Obľúbené">${favIcon(t)}</button>
       <div class="tr-dur">${t.duration ? fmtTime(t.duration) : ''}</div>
       ${opts.reorder ? `<div class="tr-move d-flex flex-column"><button class="btn btn-icon btn-xs" data-move="-1" aria-label="Posunúť hore"><i class="bi bi-chevron-up"></i></button><button class="btn btn-icon btn-xs" data-move="1" aria-label="Posunúť dole"><i class="bi bi-chevron-down"></i></button></div>` : ''}
@@ -805,12 +1015,21 @@
     more();
     const io = new IntersectionObserver((ents) => { if (ents[0].isIntersecting && listState.shown < listState.list.length) more(); }, { rootMargin: '600px' });
     io.observe($('.list-sentinel', container));
+    if (opts.sortable && opts.onReorder) {
+      box.classList.add('is-sortable');
+      sortable(box, { item: '.track-row', handle: '[data-drag]', onDrop: (els) => {
+        const st = listState;
+        const ids = els.map(r => +r.dataset.id).concat(list.slice(st && st.container === container ? st.shown : els.length).map(t => t.id));
+        opts.onReorder(ids);
+      } });
+    }
     box.addEventListener('click', (e) => {
+      if (e.target.closest('[data-drag]')) return;
       const row = e.target.closest('.track-row'); if (!row) return;
       const id = +row.dataset.id, i = +row.dataset.i;
       if (e.target.closest('[data-ctx]')) { e.stopPropagation(); openCtx(e.target.closest('[data-ctx]'), id, { playlistId: opts.playlistId, index: i }); return; }
       if (e.target.closest('[data-fav]')) { toggleFav(T(id)); return; }
-      if (e.target.closest('[data-note-open]')) { openNotes(T(id)); return; }
+      if (e.target.closest('[data-note-open]')) { openNoteView(T(id)); return; }
       const mv = e.target.closest('[data-move]');
       if (mv) { opts.onMove && opts.onMove(i, +mv.dataset.move); return; }
       if (opts.onPlay) { opts.onPlay(i); return; }
@@ -828,12 +1047,13 @@
       <div class="vh-actions">${actions}</div></div></div>`;
   }
   const playBtns = (extra = '') => `<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať</button>
+    <button class="btn btn-outline-secondary btn-pill offline-btn" data-action="offline-list" title="Uložiť do zariadenia na počúvanie bez internetu"><i class="bi bi-cloud-arrow-down"></i> Offline</button>
     <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>${extra}`;
   const summary = (list) => `${list.length} ${plural(list.length, 'skladba', 'skladby', 'skladieb')} · ${fmtLong(list.reduce((a, t) => a + (t.duration || 0), 0))}`;
 
   function gridHtml(items) {
-    return `<div class="card-grid">${items.map(it => `<a class="media-card" href="${esc(it.href)}">
-      <div class="mc-img${it.round ? ' round' : ''}"><img loading="lazy" src="${esc(it.img)}" alt=""><button class="mc-play" data-play-group="${esc(it.play)}" aria-label="Prehrať"><i class="bi bi-play-fill"></i></button></div>
+    return `<div class="card-grid">${items.map(it => `<a class="media-card" href="${esc(it.href)}"${it.drag ? ` data-drag-id="${it.drag}"` : ''}>
+      <div class="mc-img${it.round ? ' round' : ''}"><img loading="lazy" src="${esc(it.img)}" alt="" draggable="false">${it.drag ? '<span class="mc-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span>' : ''}<button class="mc-play" data-play-group="${esc(it.play)}" aria-label="Prehrať"><i class="bi bi-play-fill"></i></button></div>
       <div class="mc-title text-truncate">${esc(it.title)}</div><div class="mc-sub text-truncate">${esc(it.sub)}</div></a>`).join('')}</div>`;
   }
 
@@ -845,7 +1065,7 @@
   const currentViewTitle = () => viewTitle;
 
   /** Pohľady so zoznamom skladieb – nad nimi je analyzátor, VU meter a poznámky k hranej skladbe. */
-  const DOCK_ROUTES = ['library', 'artist', 'album', 'genre', 'favorites', 'recent', 'playlist', 'queue', 'notes'];
+  const DOCK_ROUTES = ['library', 'artist', 'album', 'genre', 'favorites', 'recent', 'playlist', 'queue', 'notes', 'offline'];
 
   function parseHash() {
     const h = decodeURIComponent(location.hash.replace(/^#/, ''));
@@ -863,8 +1083,9 @@
   function renderSidePlaylists() {
     const box = $('#side-playlists');
     if (!box) return;
-    box.innerHTML = S.playlists.map(p => `<a class="nav-link text-truncate" data-pl-link="${p.id}" href="#playlist/${p.id}"><i class="bi bi-music-note-list"></i> ${esc(p.name)}</a>`).join('')
+    box.innerHTML = orderedPlaylists().map(p => `<a class="nav-link text-truncate" data-pl-link="${p.id}" href="#playlist/${p.id}"><i class="bi bi-music-note-list"></i> ${esc(p.name)}<span class="pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span></a>`).join('')
       || '<div class="small text-body-secondary px-3">Zatiaľ žiadne playlisty</div>';
+    sortable(box, { item: '[data-pl-link]', handle: '[data-drag]', onDrop: (els) => { savePlOrder(els, 'plLink'); if (route.name === 'playlists') render(); } });
     setActiveNav();
   }
 
@@ -875,11 +1096,13 @@
     currentList = [];
     const searching = q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name);
     $('.main').classList.toggle('dock-route', !!searching || DOCK_ROUTES.includes(route.name));
+    $('.main').classList.toggle('on-visualizer', route.name === 'visualizer');
     if (window.PlayerAudio) window.PlayerAudio.kick();
-    if (searching) { renderSearch(view, q); setActiveNav(); return; }
+    if (searching) { renderSearch(view, q); setActiveNav(); updateOfflineBtns(); return; }
     const fn = VIEWS[route.name] || VIEWS.library;
     fn(view, route.arg);
     setActiveNav();
+    updateOfflineBtns();
   }
 
   const libEmpty = `<div class="empty"><i class="bi bi-music-note-beamed"></i><h2 class="h5">Vaša knižnica je prázdna</h2>
@@ -889,11 +1112,16 @@
     library(view) {
       viewTitle = 'Všetky skladby';
       currentList = sortTracks(S.tracks, S.sort);
-      const sorts = { artist: 'Interpret', title: 'Názov', album: 'Album', added: 'Naposledy pridané', plays: 'Najhranejšie', duration: 'Dĺžka', year: 'Rok' };
+      const sorts = { custom: 'Vlastné poradie (potiahnutím)', artist: 'Interpret', title: 'Názov', album: 'Album', added: 'Naposledy pridané', plays: 'Najhranejšie', duration: 'Dĺžka', year: 'Rok' };
       view.innerHTML = headerHtml({ title: 'Skladby', sub: summary(S.tracks), actions: S.tracks.length ? playBtns(`
         <select class="form-select form-select-sm w-auto ms-auto" id="sort" aria-label="Zoradiť">${Object.entries(sorts).map(([k, v]) => `<option value="${k}"${k === S.sort ? ' selected' : ''}>${v}</option>`).join('')}</select>`) : '' })
         + '<div id="list"></div>';
-      trackList($('#list', view), currentList, { context: 'Knižnica', empty: libEmpty });
+      trackList($('#list', view), currentList, { context: 'Knižnica', empty: libEmpty, sortable: S.sort === 'custom',
+        onReorder: (ids) => {
+          S.customOrder = ids; currentList = sortTracks(S.tracks, 'custom');
+          P.api('order_save', { track_ids: ids }).catch(e => P.toast(e.message, 'danger'));
+        } });
+      if (S.sort !== 'custom' && S.tracks.length > 1) $('#list', view).insertAdjacentHTML('beforebegin', '<div class="small text-body-secondary mb-2 d-none d-md-block"><i class="bi bi-grip-vertical"></i> Vlastné poradie nastavíte potiahnutím – zvoľte zoradenie „Vlastné poradie“.</div>');
       const sel = $('#sort', view);
       if (sel) sel.addEventListener('change', () => { S.sort = sel.value; saveState(); render(); });
     },
@@ -969,10 +1197,12 @@
       viewTitle = 'Playlisty';
       view.innerHTML = headerHtml({ title: 'Playlisty', sub: `${S.playlists.length} ${plural(S.playlists.length, 'playlist', 'playlisty', 'playlistov')}`,
         actions: '<button class="btn btn-primary btn-pill" data-action="new-playlist"><i class="bi bi-plus-lg"></i> Nový playlist</button>' })
-        + (S.playlists.length ? gridHtml(S.playlists.map(p => {
+        + (S.playlists.length ? gridHtml(orderedPlaylists().map(p => {
           const first = p.tracks.map(T).find(t => t && t.cover) || T(p.tracks[0]);
-          return { href: '#playlist/' + p.id, img: first ? coverUrl(first) : DEFAULT_COVER, title: p.name, sub: `${p.tracks.length} ${plural(p.tracks.length, 'skladba', 'skladby', 'skladieb')}`, play: 'playlist:' + p.id };
+          return { href: '#playlist/' + p.id, img: first ? coverUrl(first) : DEFAULT_COVER, title: p.name, sub: `${p.tracks.length} ${plural(p.tracks.length, 'skladba', 'skladby', 'skladieb')}`, play: 'playlist:' + p.id, drag: p.id };
         })) : '<div class="empty"><i class="bi bi-collection-play"></i><p>Vytvorte si prvý playlist.</p></div>');
+      const grid = $('.card-grid', view);
+      if (grid) sortable(grid, { item: '.media-card', handle: '[data-drag]', onDrop: (els) => { savePlOrder(els, 'dragId'); renderSidePlaylists(); } });
     },
     playlist(view, id) {
       const pl = S.playlists.find(p => p.id === +id);
@@ -987,7 +1217,11 @@
           <li><button class="dropdown-item text-danger" data-action="pl-delete" data-id="${pl.id}"><i class="bi bi-trash"></i> Zmazať playlist</button></li></ul></div>` })
         + '<div id="list"></div>';
       trackList($('#list', view), list, {
-        context: pl.name, numbers: true, reorder: true, playlistId: pl.id,
+        context: pl.name, numbers: true, sortable: true, playlistId: pl.id,
+        onReorder: async (ids) => {
+          pl.tracks = ids; render();
+          await P.api('playlist_set', { id: pl.id, track_ids: pl.tracks }).catch(e => P.toast(e.message, 'danger'));
+        },
         empty: '<div class="empty"><p>Playlist je prázdny. Skladby pridáte cez menu <i class="bi bi-three-dots-vertical"></i> pri skladbe.</p></div>',
         onMove: async (i, dir) => {
           const j = i + dir; if (j < 0 || j >= pl.tracks.length) return;
@@ -1009,7 +1243,12 @@
         + `<h2 class="section-title">Ďalej v poradí ${upcoming.length ? `<small class="text-body-secondary">(${upcoming.length})</small>` : ''}</h2><div id="list"></div>`;
       if (cur) trackList($('#cur', view), [cur], { onPlay: () => toggle() });
       trackList($('#list', view), upcoming, {
-        reorder: true, numbers: true,
+        sortable: true, numbers: true,
+        onReorder: (ids) => {
+          S.queue = S.queue.slice(0, S.qi + 1).concat(ids);
+          if (!S.shuffle) S.orig = S.queue.slice();
+          saveState(); render();
+        },
         empty: '<div class="empty"><p>Fronta je prázdna. Pridajte skladby cez „Pridať do fronty“.</p></div>',
         onPlay: (i) => playIndex(S.qi + 1 + i),
         onMove: (i, dir) => moveInQueue(S.qi + 1 + i, dir)
@@ -1029,12 +1268,13 @@
       trackList($('#list', view), list, { context: 'Poznámky', empty: '<div class="empty"><i class="bi bi-journal-richtext"></i><p>Ku každej skladbe si môžete písať poznámky s obrázkami – v menu <i class="bi bi-three-dots-vertical"></i> pri skladbe zvoľte „Pridať poznámky“.</p></div>' });
     },
     visualizer(view) { renderVisualizer(view); },
+    offline(view) { renderOffline(view); },
     upload(view) { renderUpload(view); },
     settings(view) { renderSettings(view); },
     more(view) {
       viewTitle = 'Viac';
       const links = [['#artists', 'bi-person-video2', 'Interpreti'], ['#genres', 'bi-tags', 'Žánre'], ['#favorites', 'bi-heart', 'Obľúbené'],
-        ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia'],
+        ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia'], ['#offline', 'bi-cloud-check', 'Offline'],
         ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#queue', 'bi-list-ol', 'Fronta'], ['#settings', 'bi-gear', 'Nastavenia']];
       if (USER.is_admin) links.push([BASE + 'admin.php', 'bi-shield-lock', 'Administrácia']);
       view.innerHTML = headerHtml({ title: 'Viac' }) + '<div class="list-group list-group-flush more-list">' +
@@ -1136,47 +1376,110 @@
   }
 
   // ------------------------------------------------------------------ poznámky ku skladbám
-  /** Poznámka k práve hranej skladbe – zobrazí sa hneď pod analyzátorom a v celoobrazovkovom prehrávači. */
-  const CUR_NOTE = { id: 0, html: '', req: 0 };
+  const NOTE = { track: null, dirty: false, timer: null, saving: null };
+  const noteEd = $('#note-editor');
+  const noteStatus = (txt) => { $('#note-status').textContent = txt; };
+  /** Poznámky k hranej a k nasledujúcej skladbe – zobrazia sa hneď pod analyzátorom (alebo vpravo) a v celoobrazovkovom prehrávači. */
+  const noteCache = new Map(); // id -> HTML (prázdny reťazec = bez poznámky)
+  const notePending = new Map();
   let npShowNote = true;
   let dockNoteCollapsed = false;
   try { dockNoteCollapsed = localStorage.getItem('player.dockNote') === '0'; } catch (e) { /* ignore */ }
-  async function loadCurrentNote(force) {
-    const t = current();
-    if (!t || !t.note) { CUR_NOTE.req++; CUR_NOTE.id = t ? t.id : 0; CUR_NOTE.html = ''; renderNote(); return; }
-    if (!force && CUR_NOTE.id === t.id && CUR_NOTE.html) { renderNote(); return; }
-    if (CUR_NOTE.id !== t.id) { CUR_NOTE.html = ''; npShowNote = true; }
-    CUR_NOTE.id = t.id;
-    const req = ++CUR_NOTE.req;
-    try {
-      const { note } = await P.api('note_get', undefined, { query: { id: t.id } });
-      if (req !== CUR_NOTE.req) return;
-      CUR_NOTE.html = note.content || '';
-    } catch (e) { if (req === CUR_NOTE.req) CUR_NOTE.html = ''; }
+  const NOTE_UI = { tab: 'cur', manual: false, trackId: 0, nearEnd: false };
+  function loadNote(id) {
+    if (noteCache.has(id)) return Promise.resolve(noteCache.get(id));
+    if (notePending.has(id)) return notePending.get(id);
+    const pr = P.api('note_get', undefined, { query: { id } })
+      .then(({ note }) => { noteCache.set(id, note.content || ''); return note.content || ''; })
+      .catch(() => '')
+      .finally(() => notePending.delete(id));
+    notePending.set(id, pr);
+    return pr;
+  }
+  /** Ktorá skladba bude hrať ako ďalšia (bez zmeny fronty). */
+  function peekNext() {
+    if (!S.queue.length || S.qi < 0 || S.repeat === 'one') return null;
+    if (S.qi + 1 < S.queue.length) return T(S.queue[S.qi + 1]);
+    if (S.repeat === 'all') return T(S.queue[0]);
+    return null;
+  }
+  function refreshNotes() {
+    const t = current(), n = peekNext();
+    if (t && t.id !== NOTE_UI.trackId) { NOTE_UI.trackId = t.id; NOTE_UI.manual = false; NOTE_UI.nearEnd = false; npShowNote = true; }
+    const want = [t, n].filter(x => x && x.note && !noteCache.has(x.id));
+    if (want.length) Promise.all(want.map(x => loadNote(x.id))).then(renderNote);
     renderNote();
   }
+  function noteAheadCheck() {
+    const sec = +S.prefs.noteAhead || 0;
+    const near = !!(sec && audio.duration && isFinite(audio.duration) && audio.duration - audio.currentTime <= sec);
+    if (near !== NOTE_UI.nearEnd) { NOTE_UI.nearEnd = near; renderNote(); }
+  }
   function renderNote() {
-    const t = current();
-    const has = !!(t && CUR_NOTE.id === t.id && CUR_NOTE.html && S.prefs.noteAuto);
+    if (!S.loaded) return;
+    const t = current(), n = peekNext();
+    const curHtml = t && t.note && S.prefs.noteAuto ? noteCache.get(t.id) || '' : '';
+    const nextHtml = n && n.note && S.prefs.noteNext && (!t || n.id !== t.id) ? noteCache.get(n.id) || '' : '';
+    let tab = NOTE_UI.manual ? NOTE_UI.tab : (nextHtml && (!curHtml || NOTE_UI.nearEnd) ? 'next' : 'cur');
+    if (tab === 'cur' && !curHtml) tab = 'next';
+    if (tab === 'next' && !nextHtml) tab = 'cur';
+    NOTE_UI.tab = tab;
+    const has = !!(curHtml || nextHtml);
+    const shown = tab === 'next' ? n : t;
+    const html = tab === 'next' ? nextHtml : curHtml;
     const box = $('#dock-note'), body = $('#dock-note-body');
     box.hidden = !has;
     box.classList.toggle('collapsed', dockNoteCollapsed);
-    $('#now-dock').classList.toggle('has-note', has);
+    box.classList.toggle('is-next', has && tab === 'next');
     $('.main').classList.toggle('with-note', has && !dockNoteCollapsed);
-    const key = has ? t.id + ':' + CUR_NOTE.html.length + ':' + CUR_NOTE.req : '';
+    const tabBtn = (k, label, x) => `<button type="button" class="note-tab${tab === k ? ' active' : ''}" data-note-tab="${k}" title="${esc(x.title)}"><small>${label}</small> <span>${esc(x.title)}</span></button>`;
+    const tabsHtml = has ? (curHtml ? tabBtn('cur', 'Teraz', t) : '') + (nextHtml ? tabBtn('next', 'Nasleduje', n) : '') : '';
+    const tabsBox = $('#note-tabs');
+    if (tabsBox.dataset.html !== tabsHtml) { tabsBox.innerHTML = tabsHtml; tabsBox.dataset.html = tabsHtml; }
+    const key = has ? shown.id + ':' + html.length + ':' + html.slice(0, 40) : '';
     if (body.dataset.key !== key) {
-      body.innerHTML = has ? CUR_NOTE.html : '';
-      $('#np-note-body').innerHTML = has ? CUR_NOTE.html : '';
+      body.innerHTML = has ? html : '';
+      body.scrollTop = 0;
+      $('#np-note-body').innerHTML = has ? (tab === 'next' ? `<div class="np-note-next"><i class="bi bi-skip-end-fill"></i> Nasleduje: <b>${esc(n.title)}</b></div>` : '') + html : '';
       body.dataset.key = key;
     }
-    $('#dock-note-title').textContent = has ? '· ' + t.title : '';
+    box.dataset.track = has ? shown.id : '';
     $('#np-note-btn').hidden = !has;
     $('#now-playing').classList.toggle('show-note', has && npShowNote);
     $('#np-note-btn').classList.toggle('active', has && npShowNote);
   }
-  const NOTE = { track: null, dirty: false, timer: null, saving: null };
-  const noteEd = $('#note-editor');
-  const noteStatus = (txt) => { $('#note-status').textContent = txt; };
+  $('#note-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-note-tab]'); if (!b) return;
+    NOTE_UI.tab = b.dataset.noteTab; NOTE_UI.manual = true; renderNote();
+  });
+  audio.addEventListener('timeupdate', noteAheadCheck);
+
+  /** Náhľad poznámky bez prehrávania (ikona poznámky v zozname skladieb). */
+  let nvTrack = null;
+  async function openNoteView(t) {
+    if (!t) return;
+    nvTrack = t;
+    $('#nv-title').textContent = t.title;
+    $('#nv-sub').textContent = [t.artist, t.album].filter(Boolean).join(' · ');
+    $('#nv-body').innerHTML = '<div class="text-center py-4"><div class="spinner-border"></div></div>';
+    bootstrap.Modal.getOrCreateInstance('#modal-note-view').show();
+    const html = await loadNote(t.id);
+    if (nvTrack !== t) return;
+    $('#nv-body').innerHTML = html || '<p class="text-body-secondary">Poznámka je prázdna alebo nie je dostupná offline.</p>';
+  }
+  $('#modal-note-view').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-action^="nv-"]'); if (!b || !nvTrack) return;
+    e.stopPropagation();
+    const t = nvTrack;
+    bootstrap.Modal.getOrCreateInstance('#modal-note-view').hide();
+    if (b.dataset.action === 'nv-edit') setTimeout(() => openNotes(t), 250);
+    else if (b.dataset.action === 'nv-queue') { addToQueue([t.id], true); P.toast('Zaradené ako ďalšia skladba'); }
+    else if (b.dataset.action === 'nv-play') {
+      const i = currentList.findIndex(x => x.id === t.id);
+      if (i >= 0) playList(currentList.map(x => x.id), i, viewTitle); else playList([t.id], 0, '');
+    }
+  });
+
   async function openNotes(t) {
     if (!t) return;
     NOTE.track = t; NOTE.dirty = false;
@@ -1198,8 +1501,9 @@
     noteStatus('Ukladám…');
     const t = NOTE.track;
     NOTE.saving = P.api('note_save', { id: t.id, content: noteEd.innerHTML }).then(r => {
-      t.note = r.has;
-      const cur = current(); if (cur && cur.id === t.id) loadCurrentNote(true);
+      t.note = r.queued ? !!(noteEd.textContent.trim() || noteEd.querySelector('img')) : r.has;
+      noteCache.set(t.id, t.note ? (r.content || noteEd.innerHTML) : '');
+      refreshNotes();
       noteStatus('Uložené ' + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }));
     }).catch(e => { NOTE.dirty = true; noteStatus('Chyba: ' + e.message); });
     return NOTE.saving;
@@ -1276,6 +1580,104 @@
     }
     closeNotes();
   });
+
+  // ------------------------------------------------------------------ offline režim
+  function updateOfflineBtns() {
+    $$('.offline-btn').forEach(b => {
+      const list = currentList || [];
+      const miss = list.filter(t => !OFF.has(t.id)).length;
+      b.hidden = !OFF.supported || !list.length;
+      b.innerHTML = !miss ? '<i class="bi bi-cloud-check-fill"></i> Uložené offline'
+        : miss < list.length ? `<i class="bi bi-cloud-arrow-down"></i> Uložiť offline (${miss})` : '<i class="bi bi-cloud-arrow-down"></i> Uložiť offline';
+      b.classList.toggle('is-saved', !miss);
+    });
+  }
+  async function offlineToggleList(list) {
+    if (!list || !list.length) return;
+    const miss = list.filter(t => !OFF.has(t.id));
+    if (miss.length) { OFF.save(miss); return; }
+    if (window.confirm('Všetky tieto skladby sú uložené offline. Odstrániť ich zo zariadenia?')) { await OFF.remove(list.map(t => t.id)); P.toast('Odstránené z offline'); }
+  }
+  function updateNetBadge() {
+    const on = navigator.onLine, pend = OFF.pending();
+    document.documentElement.classList.toggle('is-offline', !on);
+    const b = $('#net-badge');
+    b.hidden = on && !pend;
+    b.classList.toggle('pending', on && !!pend);
+    b.innerHTML = on ? `<i class="bi bi-arrow-repeat"></i><span class="d-none d-sm-inline"> Odosielam zmeny</span> <span class="nb-pending">${pend}</span>`
+      : `<i class="bi bi-wifi-off"></i><span class="d-none d-sm-inline"> Offline</span>${pend ? ` <span class="nb-pending">${pend}</span>` : ''}`;
+    b.title = on ? 'Odosielajú sa zmeny urobené bez internetu' : 'Ste offline – hrajú len skladby uložené v zariadení' + (pend ? `, ${pend} zmien čaká na odoslanie` : '');
+  }
+  let offRenderTimer = null;
+  OFF.on(async (type, d) => {
+    if (type === 'progress') {
+      const pill = $('#dl-pill');
+      pill.hidden = !d.running;
+      if (d.running) $('#dl-text').textContent = `Ukladám offline ${Math.min(d.done + 1, d.total)} / ${d.total}`;
+    } else if (type === 'changed') {
+      clearTimeout(offRenderTimer);
+      offRenderTimer = setTimeout(() => { if ($('.track-row') || route.name === 'offline') render(); else updateOfflineBtns(); }, 150);
+    } else if (type === 'outbox' || type === 'online') {
+      updateNetBadge();
+      if (type === 'online') { P.toast(d ? 'Ste opäť online' : 'Ste offline – hrajú skladby uložené v zariadení', d ? 'success' : 'warning'); if (!$('#modal-notes.show')) render(); }
+    } else if (type === 'synced') {
+      updateNetBadge();
+      P.toast(`Zmeny urobené offline boli odoslané (${d})`, 'success');
+      try { await Promise.all([reloadTracks(), reloadPlaylists()]); render(); } catch (e) { /* ignore */ }
+    }
+  });
+  window.addEventListener('offline', updateNetBadge);
+  window.addEventListener('online', updateNetBadge);
+
+  async function renderOffline(view) {
+    viewTitle = 'Offline';
+    const list = sortTracks(S.tracks.filter(t => OFF.has(t.id)), 'artist');
+    currentList = list;
+    const favMiss = S.tracks.filter(t => t.fav && !OFF.has(t.id)).length;
+    view.innerHTML = headerHtml({ title: 'Offline', sub: `${list.length} ${plural(list.length, 'skladba', 'skladby', 'skladieb')} v tomto zariadení`,
+      actions: list.length ? `<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať</button>
+        <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>` : '' }) + `
+      ${OFF.supported ? '' : '<div class="alert alert-warning">Tento prehliadač nepodporuje ukladanie skladieb (potrebné je HTTPS a moderný prehliadač).</div>'}
+      <div class="row g-3 mb-4">
+        <div class="col-lg-7"><div class="card h-100"><div class="card-body">
+          <h2 class="h5"><i class="bi bi-hdd"></i> Úložisko v zariadení</h2>
+          <div id="off-usage" class="small text-body-secondary">Zisťujem…</div>
+          <div class="d-flex flex-wrap gap-2 mt-3">
+            <button class="btn btn-sm btn-outline-primary btn-pill" data-action="offline-favs"${favMiss ? '' : ' disabled'}><i class="bi bi-heart"></i> Uložiť obľúbené${favMiss ? ` (${favMiss})` : ''}</button>
+            <button class="btn btn-sm btn-outline-secondary btn-pill" data-action="offline-all"><i class="bi bi-collection"></i> Uložiť celú knižnicu</button>
+            <button class="btn btn-sm btn-outline-danger btn-pill" data-action="offline-clear"${list.length ? '' : ' disabled'}><i class="bi bi-trash"></i> Odstrániť všetko</button>
+          </div>
+        </div></div></div>
+        <div class="col-lg-5"><div class="card h-100"><div class="card-body">
+          <h2 class="h5"><i class="bi bi-arrow-repeat"></i> Synchronizácia</h2>
+          <div class="small" id="off-sync"></div>
+          <p class="small text-body-secondary mt-2 mb-0">Bez internetu funguje celý prehrávač: knižnica, playlisty, poznámky a uložené skladby. Obľúbené, poznámky, playlisty, nastavenia a história sa uložia v zariadení a odošlú sa hneď, ako budete online. Nahrávanie a úpravy skladieb vyžadujú internet.</p>
+        </div></div></div>
+      </div>
+      <div id="list"></div>`;
+    trackList($('#list', view), list, { context: 'Offline', empty: '<div class="empty"><i class="bi bi-cloud-arrow-down"></i><p>Zatiaľ nemáte nič uložené offline. Pri albume, playliste alebo interpretovi kliknite na „Uložiť offline“, alebo v menu <i class="bi bi-three-dots-vertical"></i> pri skladbe zvoľte „Uložiť offline“.</p></div>' });
+    const pend = OFF.pending();
+    $('#off-sync', view).innerHTML = (navigator.onLine ? '<span class="text-success"><i class="bi bi-wifi"></i> Online</span>' : '<span class="text-warning"><i class="bi bi-wifi-off"></i> Offline</span>')
+      + ` · ${pend ? `čaká na odoslanie: <b>${pend}</b> ${plural(pend, 'zmena', 'zmeny', 'zmien')}${navigator.onLine ? ' <button class="btn btn-link btn-sm p-0 align-baseline" data-action="offline-sync">Odoslať teraz</button>' : ''}` : 'všetky zmeny sú odoslané'}`;
+    const u = await OFF.usage();
+    const box = $('#off-usage', view); if (!box) return;
+    const pct = u.quota ? Math.min(100, Math.round(u.usage / u.quota * 100)) : 0;
+    box.innerHTML = `<div class="d-flex justify-content-between"><span>Skladby offline: <b>${u.count}</b> · ${fmtBytes(u.music)}</span>${u.quota ? `<span>voľné ${fmtBytes(u.quota - u.usage)}</span>` : ''}</div>
+      ${u.quota ? `<div class="progress my-2" style="height:8px" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar" style="width:${Math.max(1, pct)}%"></div></div>
+      <div>Prehrávač v tomto prehliadači využíva ${fmtBytes(u.usage)} z ${fmtBytes(u.quota)} dostupných.</div>` : ''}
+      <div class="mt-1">${u.persisted ? '<i class="bi bi-shield-check text-success"></i> Prehliadač uložené skladby sám nevymaže.' : '<i class="bi bi-info-circle"></i> Pri nedostatku miesta ich prehliadač môže vymazať. Nainštalovaná aplikácia (PWA) má úložisko spoľahlivejšie.'}</div>`;
+  }
+
+  // odhlásenie: najprv odoslať zmeny, potom vymazať súkromné dáta uložené v zariadení
+  $$('form[action$="logout.php"]').forEach(f => f.addEventListener('submit', async (e) => {
+    if (f.dataset.ready) return;
+    e.preventDefault();
+    if (!navigator.onLine) { P.toast('Na odhlásenie je potrebný internet.', 'warning'); return; }
+    if (OFF.pending()) await OFF.flush();
+    if (OFF.ids().length && !window.confirm('Odhlásením sa z tohto zariadenia odstránia aj skladby uložené offline. Pokračovať?')) return;
+    await OFF.clearPrivate();
+    f.dataset.ready = '1'; f.submit();
+  }));
 
   // ------------------------------------------------------------------ upload
   function renderUpload(view) {
@@ -1488,6 +1890,7 @@
           <div class="card mb-3"><div class="card-body">
             <h2 class="h5"><i class="bi bi-play-circle"></i> Prehrávanie</h2>
             <label class="small w-100 mb-2">Keď dohrá posledná skladba<select class="form-select" data-pref="endAction">${Object.entries(END_ACTIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-follow" data-pref="followCurrent"><label class="form-check-label" for="pf-follow">Keď začne ďalšia skladba, posunúť zoznam na aktuálnu skladbu</label></div>
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-resume" data-pref="resume"><label class="form-check-label" for="pf-resume">Po otvorení pokračovať tam, kde som skončil</label></div>
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-skip" data-pref="skipUnsupported"><label class="form-check-label" for="pf-skip">Preskakovať skladby, ktoré sa nedajú prehrať</label></div>
             <p class="small text-body-secondary mt-2 mb-0">Tlačidlo <i class="bi bi-repeat"></i> „Opakovať všetko“ má prednosť pred týmto nastavením.</p>
@@ -1502,6 +1905,8 @@
             <label class="small w-100 mt-1">Výška vizualizácie nad skladbami<select class="form-select form-select-sm" data-pref="an.listSize"><option value="s">Nízka</option><option value="m">Stredná</option><option value="l">Vysoká</option></select></label>
             <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-annp" data-pref="an.np"><label class="form-check-label" for="pf-annp">Analyzátor v celoobrazovkovom prehrávači</label></div>
             <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-note" data-pref="noteAuto"><label class="form-check-label" for="pf-note">Hneď zobraziť poznámky k hranej skladbe</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-next" data-pref="noteNext"><label class="form-check-label" for="pf-note-next">Zobraziť dopredu aj poznámku nasledujúcej skladby</label></div>
+            <label class="small w-100 mt-1">Prepnúť na poznámku nasledujúcej skladby<select class="form-select form-select-sm" data-pref="noteAhead" data-num><option value="0">Neprepínať automaticky</option><option value="10">10 s pred koncom</option><option value="20">20 s pred koncom</option><option value="30">30 s pred koncom</option><option value="60">1 min pred koncom</option></select></label>
             <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#visualizer"><i class="bi bi-sliders"></i> Ďalšie nastavenia analyzátora</a>
           </div></div>
           <div class="card mb-3"><div class="card-body">
@@ -1599,6 +2004,16 @@
         case 'np-edit': if (current()) editTrack(current()); break;
         case 'np-notes': if (current()) openNotes(current()); break;
         case 'np-note-toggle': npShowNote = !npShowNote; renderNote(); break;
+        case 'dock-note-edit': { const nt = T(+$('#dock-note').dataset.track); if (nt) openNotes(nt); break; }
+        case 'dock-pin':
+          if (S.prefs.an.pin) { setPref('an.pin', false); P.toast('Vizualizácia je odopnutá'); }
+          else { S.prefs.an.list = true; setPref('an.pin', true); P.toast('Vizualizácia je pripnutá – uvidíte ju vždy, aj pri posúvaní a na iných stránkach'); }
+          render(); break;
+        case 'offline-list': offlineToggleList(currentList); break;
+        case 'offline-favs': OFF.save(S.tracks.filter(t => t.fav)); break;
+        case 'offline-all': if (window.confirm('Uložiť do zariadenia celú knižnicu (' + S.tracks.length + ' skladieb)? Môže to zabrať veľa miesta.')) OFF.save(S.tracks); break;
+        case 'offline-clear': if (window.confirm('Odstrániť všetky skladby uložené offline z tohto zariadenia?')) { await OFF.clearAll(); P.toast('Offline skladby odstránené'); } break;
+        case 'offline-sync': await OFF.flush(); updateNetBadge(); break;
         case 'dock-note-collapse':
           dockNoteCollapsed = !dockNoteCollapsed;
           try { localStorage.setItem('player.dockNote', dockNoteCollapsed ? '0' : '1'); } catch (err) { /* ignore */ }
@@ -1681,6 +2096,10 @@
   window.addEventListener('hashchange', () => { parseHash(); closeCtx(); closeNowPlaying(); render(); $('#view').scrollTop = 0; window.scrollTo(0, 0); });
 
   // ------------------------------------------------------------------ štart
+  const topbar = $('.topbar');
+  const setTopbarH = () => document.documentElement.style.setProperty('--pl-topbar-h', topbar.offsetHeight + 'px');
+  if (window.ResizeObserver) new ResizeObserver(setTopbarH).observe(topbar); else setTopbarH();
+
   (async function init() {
     parseHash();
     applyPrefs();
@@ -1690,6 +2109,7 @@
       S.shuffle = !!st.shuffle; S.repeat = st.repeat || 'off'; S.rate = st.rate || 1; S.sort = st.sort || 'artist';
     }
     updateButtons();
+    try { await OFF.scan(); } catch (e) { /* ignore */ }
     try { await loadAll(); } catch (e) { $('#view').innerHTML = `<div class="alert alert-danger m-3">${esc(e.message)}</div>`; return; }
     if (st && Array.isArray(st.queue) && S.prefs.resume) {
       S.queue = st.queue.filter(id => S.byId.has(id)); S.orig = (st.orig || st.queue).filter(id => S.byId.has(id)); S.context = st.context || '';
@@ -1702,5 +2122,7 @@
     else if (!location.hash && S.prefs.startView && S.prefs.startView !== 'library') { location.hash = '#' + S.prefs.startView; parseHash(); }
     render();
     updateNowPlaying();
+    updateNetBadge();
+    if (navigator.onLine && OFF.pending()) OFF.flush();
   })();
 })();

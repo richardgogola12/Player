@@ -20,6 +20,7 @@ page_head('Prehrávač', 'app-page');
       <a class="nav-link" href="#queue" data-nav="queue"><i class="bi bi-list-ol"></i> Fronta</a>
       <a class="nav-link" href="#notes" data-nav="notes"><i class="bi bi-journal-richtext"></i> Poznámky</a>
       <a class="nav-link" href="#visualizer" data-nav="visualizer"><i class="bi bi-soundwave"></i> Vizualizácia</a>
+      <a class="nav-link" href="#offline" data-nav="offline"><i class="bi bi-cloud-check"></i> Offline</a>
       <a class="nav-link" href="#upload" data-nav="upload"><i class="bi bi-cloud-arrow-up"></i> Nahrať hudbu</a>
     </nav>
     <div class="side-section d-flex justify-content-between align-items-center">
@@ -43,6 +44,7 @@ page_head('Prehrávač', 'app-page');
         <i class="bi bi-search"></i>
         <input type="search" id="search" class="form-control" placeholder="Hľadať skladby, interpretov, albumy…" autocomplete="off" aria-label="Hľadať">
       </div>
+      <a href="#offline" class="net-badge" id="net-badge" hidden title="Offline režim"><i class="bi bi-wifi-off"></i><span class="d-none d-sm-inline"> Offline</span><span class="nb-pending" id="nb-pending"></span></a>
       <?php theme_switch('d-none d-sm-inline-flex'); ?>
       <button class="btn btn-icon d-sm-none" data-action="toggle-theme" aria-label="Prepnúť tému"><i class="bi bi-circle-half fs-5"></i></button>
       <div class="dropdown">
@@ -68,19 +70,21 @@ page_head('Prehrávač', 'app-page');
         <canvas class="dock-vu vis-vu" data-vis="vu" data-orient="v" title="VU meter (ľavý a pravý kanál)"></canvas>
         <div class="dock-idle"><i class="bi bi-soundwave"></i> Spustite skladbu</div>
         <div class="dock-tools">
+          <button class="btn btn-icon btn-sm" data-action="dock-pin" id="dock-pin" title="Pripnúť – vizualizácia bude vždy viditeľná"><i class="bi bi-pin-angle"></i></button>
           <button class="btn btn-icon btn-sm" data-action="dock-size" title="Zmeniť výšku vizualizácie"><i class="bi bi-arrows-vertical"></i></button>
           <button class="btn btn-icon btn-sm" data-action="dock-hide" title="Skryť vizualizáciu (zapnete v Nastaveniach)"><i class="bi bi-x-lg"></i></button>
         </div>
       </div>
-      <div class="dock-note" id="dock-note" hidden>
-        <div class="dock-note-head">
-          <i class="bi bi-journal-richtext"></i>
-          <div class="flex-grow-1 text-truncate"><b>Poznámky</b> <span class="text-body-secondary" id="dock-note-title"></span></div>
-          <button class="btn btn-sm btn-pill btn-outline-secondary" data-action="np-notes"><i class="bi bi-pencil"></i><span class="d-none d-sm-inline"> Upraviť</span></button>
-          <button class="btn btn-icon btn-sm" data-action="dock-note-collapse" title="Zbaliť / rozbaliť"><i class="bi bi-chevron-up"></i></button>
-        </div>
-        <div class="note-view dock-note-body" id="dock-note-body"></div>
+    </section>
+    <section class="dock-note" id="dock-note" hidden aria-label="Poznámky">
+      <div class="dock-note-head">
+        <i class="bi bi-journal-richtext"></i>
+        <b class="flex-grow-1">Poznámky</b>
+        <div class="note-tabs" id="note-tabs"></div>
+        <button class="btn btn-sm btn-pill btn-outline-secondary" data-action="dock-note-edit"><i class="bi bi-pencil"></i><span class="d-none d-sm-inline"> Upraviť</span></button>
+        <button class="btn btn-icon btn-sm" data-action="dock-note-collapse" title="Zbaliť / rozbaliť"><i class="bi bi-chevron-up"></i></button>
       </div>
+      <div class="note-view dock-note-body" id="dock-note-body"></div>
     </section>
     <main id="view" class="view" tabindex="-1">
       <div class="text-center py-5 text-body-secondary"><div class="spinner-border"></div></div>
@@ -115,6 +119,10 @@ page_head('Prehrávač', 'app-page');
   </div>
   <div class="pb-right d-none d-md-flex">
     <canvas class="pb-vu vis-vu" data-vis="vu" data-orient="v" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
+    <div class="dropup">
+      <button class="btn btn-icon" data-bs-toggle="dropdown" data-after-btn aria-label="Po skončení tejto skladby"><i class="bi bi-signpost-split"></i></button>
+      <ul class="dropdown-menu dropdown-menu-end shadow after-menu"></ul>
+    </div>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -175,6 +183,10 @@ page_head('Prehrávač', 'app-page');
     </div>
     <div class="np-extra">
       <button class="btn btn-sm btn-pill" data-action="speed" id="np-speed" title="Rýchlosť prehrávania">1×</button>
+      <div class="dropup">
+        <button class="btn btn-sm btn-pill ms-1" data-bs-toggle="dropdown" data-after-btn="label" aria-label="Po skončení tejto skladby"><i class="bi bi-signpost-split"></i></button>
+        <ul class="dropdown-menu shadow after-menu"></ul>
+      </div>
       <div class="d-flex align-items-center gap-2 flex-grow-1 mx-3">
         <i class="bi bi-volume-down"></i>
         <input type="range" class="form-range volume" id="np-volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -249,6 +261,23 @@ page_head('Prehrávač', 'app-page');
   </div>
 </div>
 
+<div class="modal fade" id="modal-note-view" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-sm-down">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div class="overflow-hidden"><h5 class="modal-title text-truncate" id="nv-title"></h5><div class="small text-body-secondary text-truncate" id="nv-sub"></div></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button>
+      </div>
+      <div class="modal-body"><div class="note-view" id="nv-body"></div></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary btn-pill" data-action="nv-queue"><i class="bi bi-arrow-return-right"></i> Hrať ako ďalšiu</button>
+        <button type="button" class="btn btn-outline-secondary btn-pill" data-action="nv-edit"><i class="bi bi-pencil"></i> Upraviť</button>
+        <button type="button" class="btn btn-primary btn-pill" data-action="nv-play"><i class="bi bi-play-fill"></i> Prehrať</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal fade" id="modal-notes" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
   <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable modal-fullscreen-md-down">
     <div class="modal-content">
@@ -294,6 +323,7 @@ page_head('Prehrávač', 'app-page');
 </div>
 
 <div class="drop-overlay" id="drop-overlay"><div><i class="bi bi-cloud-arrow-up"></i><div>Pustite súbory alebo priečinky na nahratie</div></div></div>
+<div class="dl-pill" id="dl-pill" hidden><span class="spinner-border spinner-border-sm"></span> <span id="dl-text"></span></div>
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toasts"></div>
 <audio id="audio" preload="metadata"></audio>
 
@@ -301,4 +331,4 @@ page_head('Prehrávač', 'app-page');
   window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;
   window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin']], JSON_UNESCAPED_UNICODE) ?>;
 </script>
-<?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/visual.js', 'assets/js/app.js']); ?>
+<?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/visual.js', 'assets/js/offline.js', 'assets/js/app.js']); ?>
