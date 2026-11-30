@@ -1,0 +1,229 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/inc/bootstrap.php';
+require __DIR__ . '/inc/layout.php';
+
+$user = require_login();
+page_head('Prehrávač', 'app-page');
+?>
+<div class="app">
+  <!-- Bočný panel (desktop) -->
+  <aside class="sidebar d-none d-lg-flex flex-column">
+    <a class="brand" href="#library"><img src="<?= e(base_path()) ?>assets/icons/icon.svg" alt="" width="32" height="32"> <span><?= e(player_config()['app_name']) ?></span></a>
+    <nav class="nav flex-column side-nav">
+      <a class="nav-link" href="#library" data-nav="library"><i class="bi bi-music-note-list"></i> Skladby</a>
+      <a class="nav-link" href="#artists" data-nav="artists"><i class="bi bi-person-video2"></i> Interpreti</a>
+      <a class="nav-link" href="#albums" data-nav="albums"><i class="bi bi-disc"></i> Albumy</a>
+      <a class="nav-link" href="#genres" data-nav="genres"><i class="bi bi-tags"></i> Žánre</a>
+      <a class="nav-link" href="#favorites" data-nav="favorites"><i class="bi bi-heart"></i> Obľúbené</a>
+      <a class="nav-link" href="#recent" data-nav="recent"><i class="bi bi-clock-history"></i> Nedávno hrané</a>
+      <a class="nav-link" href="#queue" data-nav="queue"><i class="bi bi-list-ol"></i> Fronta</a>
+      <a class="nav-link" href="#upload" data-nav="upload"><i class="bi bi-cloud-arrow-up"></i> Nahrať hudbu</a>
+    </nav>
+    <div class="side-section d-flex justify-content-between align-items-center">
+      <span>Playlisty</span>
+      <button class="btn btn-sm btn-link p-0" data-action="new-playlist" title="Nový playlist"><i class="bi bi-plus-lg"></i></button>
+    </div>
+    <nav class="nav flex-column side-nav side-playlists flex-grow-1 overflow-auto" id="side-playlists"></nav>
+    <nav class="nav flex-column side-nav border-top pt-2">
+      <a class="nav-link" href="#settings" data-nav="settings"><i class="bi bi-gear"></i> Nastavenia</a>
+      <?php if ($user['is_admin']): ?>
+        <a class="nav-link" href="<?= e(base_path()) ?>admin.php"><i class="bi bi-shield-lock"></i> Administrácia</a>
+      <?php endif; ?>
+    </nav>
+  </aside>
+
+  <!-- Hlavný obsah -->
+  <div class="main">
+    <header class="topbar">
+      <a class="brand d-lg-none" href="#library"><img src="<?= e(base_path()) ?>assets/icons/icon.svg" alt="" width="28" height="28"></a>
+      <div class="search-box flex-grow-1">
+        <i class="bi bi-search"></i>
+        <input type="search" id="search" class="form-control" placeholder="Hľadať skladby, interpretov, albumy…" autocomplete="off" aria-label="Hľadať">
+      </div>
+      <div class="dropdown">
+        <button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="Účet"><i class="bi bi-person-circle fs-4"></i></button>
+        <ul class="dropdown-menu dropdown-menu-end shadow">
+          <li><h6 class="dropdown-header"><?= e($user['username']) ?></h6></li>
+          <li><a class="dropdown-item" href="#settings"><i class="bi bi-gear"></i> Nastavenia</a></li>
+          <?php if ($user['is_admin']): ?><li><a class="dropdown-item" href="<?= e(base_path()) ?>admin.php"><i class="bi bi-shield-lock"></i> Administrácia</a></li><?php endif; ?>
+          <li><button class="dropdown-item" data-action="toggle-theme"><i class="bi bi-circle-half"></i> Prepnúť tému</button></li>
+          <li><hr class="dropdown-divider"></li>
+          <li>
+            <form method="post" action="<?= e(base_path()) ?>logout.php" class="m-0">
+              <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+              <button class="dropdown-item text-danger"><i class="bi bi-box-arrow-right"></i> Odhlásiť sa</button>
+            </form>
+          </li>
+        </ul>
+      </div>
+    </header>
+    <main id="view" class="view" tabindex="-1">
+      <div class="text-center py-5 text-body-secondary"><div class="spinner-border"></div></div>
+    </main>
+  </div>
+</div>
+
+<!-- Prehrávač (spodná lišta) -->
+<footer class="player-bar" id="player-bar">
+  <div class="pb-progress-mobile d-md-none"><div class="pb-progress-fill" id="mini-progress"></div></div>
+  <div class="pb-track" data-action="open-now-playing" role="button" aria-label="Otvoriť prehrávač">
+    <img class="pb-cover" id="pb-cover" src="<?= e(base_path()) ?>assets/icons/cover-default.svg" alt="">
+    <div class="pb-meta">
+      <div class="pb-title text-truncate" id="pb-title">Nič nehrá</div>
+      <div class="pb-artist text-truncate" id="pb-artist">Vyberte skladbu</div>
+    </div>
+  </div>
+  <button class="btn btn-icon pb-fav d-none d-sm-inline-flex" id="pb-fav" data-action="fav-current" aria-label="Obľúbené"><i class="bi bi-heart"></i></button>
+  <div class="pb-center">
+    <div class="pb-controls">
+      <button class="btn btn-icon d-none d-md-inline-flex" data-action="shuffle" id="btn-shuffle" title="Náhodne (S)"><i class="bi bi-shuffle"></i></button>
+      <button class="btn btn-icon d-none d-sm-inline-flex" data-action="prev" title="Predchádzajúca (P)"><i class="bi bi-skip-start-fill"></i></button>
+      <button class="btn btn-play" data-action="toggle" id="btn-play" title="Prehrať / pauza (medzerník)"><i class="bi bi-play-fill"></i></button>
+      <button class="btn btn-icon" data-action="next" title="Ďalšia (N)"><i class="bi bi-skip-end-fill"></i></button>
+      <button class="btn btn-icon d-none d-md-inline-flex" data-action="repeat" id="btn-repeat" title="Opakovanie (R)"><i class="bi bi-repeat"></i></button>
+    </div>
+    <div class="pb-seek d-none d-md-flex">
+      <span class="time" id="t-cur">0:00</span>
+      <input type="range" class="form-range seek" id="seek" min="0" max="1000" value="0" step="1" aria-label="Pozícia">
+      <span class="time" id="t-dur">0:00</span>
+    </div>
+  </div>
+  <div class="pb-right d-none d-md-flex">
+    <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
+    <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
+    <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
+  </div>
+</footer>
+
+<!-- Spodná navigácia (mobil) -->
+<nav class="bottom-nav d-lg-none">
+  <a href="#library" data-nav="library"><i class="bi bi-music-note-list"></i><span>Skladby</span></a>
+  <a href="#albums" data-nav="albums"><i class="bi bi-disc"></i><span>Albumy</span></a>
+  <a href="#playlists" data-nav="playlists"><i class="bi bi-collection-play"></i><span>Playlisty</span></a>
+  <a href="#upload" data-nav="upload"><i class="bi bi-cloud-arrow-up"></i><span>Nahrať</span></a>
+  <a href="#more" data-nav="more"><i class="bi bi-three-dots"></i><span>Viac</span></a>
+</nav>
+
+<!-- Celoobrazovkový prehrávač -->
+<div class="now-playing" id="now-playing" aria-hidden="true">
+  <div class="np-bg" id="np-bg"></div>
+  <div class="np-inner">
+    <div class="np-header">
+      <button class="btn btn-icon" data-action="close-now-playing" aria-label="Zavrieť"><i class="bi bi-chevron-down fs-4"></i></button>
+      <span class="small text-uppercase opacity-75" id="np-context">Práve hrá</span>
+      <div class="dropdown">
+        <button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots-vertical fs-5"></i></button>
+        <ul class="dropdown-menu dropdown-menu-end shadow">
+          <li><button class="dropdown-item" data-action="np-add-playlist"><i class="bi bi-plus-square"></i> Pridať do playlistu</button></li>
+          <li><button class="dropdown-item" data-action="np-edit"><i class="bi bi-pencil"></i> Upraviť údaje</button></li>
+          <li><button class="dropdown-item" data-action="np-download"><i class="bi bi-download"></i> Stiahnuť</button></li>
+          <li><hr class="dropdown-divider"></li>
+          <li><button class="dropdown-item" data-action="sleep-timer"><i class="bi bi-moon-stars"></i> Časovač vypnutia</button></li>
+          <li><button class="dropdown-item" data-action="equalizer"><i class="bi bi-sliders"></i> Ekvalizér</button></li>
+        </ul>
+      </div>
+    </div>
+    <div class="np-cover-wrap"><img class="np-cover" id="np-cover" src="<?= e(base_path()) ?>assets/icons/cover-default.svg" alt=""></div>
+    <div class="np-info">
+      <div class="flex-grow-1 overflow-hidden">
+        <div class="np-title text-truncate" id="np-title">Nič nehrá</div>
+        <div class="np-artist text-truncate" id="np-artist"></div>
+      </div>
+      <button class="btn btn-icon fs-4" data-action="fav-current" id="np-fav" aria-label="Obľúbené"><i class="bi bi-heart"></i></button>
+    </div>
+    <div class="np-seek">
+      <input type="range" class="form-range seek" id="np-seek" min="0" max="1000" value="0" aria-label="Pozícia">
+      <div class="d-flex justify-content-between small opacity-75"><span id="np-cur">0:00</span><span id="np-dur">0:00</span></div>
+    </div>
+    <div class="np-controls">
+      <button class="btn btn-icon fs-4" data-action="shuffle" id="np-shuffle" title="Náhodne"><i class="bi bi-shuffle"></i></button>
+      <button class="btn btn-icon fs-1" data-action="prev" title="Predchádzajúca"><i class="bi bi-skip-start-fill"></i></button>
+      <button class="btn btn-play btn-play-lg" data-action="toggle" id="np-play"><i class="bi bi-play-fill"></i></button>
+      <button class="btn btn-icon fs-1" data-action="next" title="Ďalšia"><i class="bi bi-skip-end-fill"></i></button>
+      <button class="btn btn-icon fs-4" data-action="repeat" id="np-repeat" title="Opakovanie"><i class="bi bi-repeat"></i></button>
+    </div>
+    <div class="np-extra">
+      <button class="btn btn-sm btn-pill" data-action="speed" id="np-speed" title="Rýchlosť prehrávania">1×</button>
+      <div class="d-flex align-items-center gap-2 flex-grow-1 mx-3">
+        <i class="bi bi-volume-down"></i>
+        <input type="range" class="form-range volume" id="np-volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
+        <i class="bi bi-volume-up"></i>
+      </div>
+      <button class="btn btn-sm btn-pill" data-action="go-queue"><i class="bi bi-list-ol"></i> Fronta</button>
+    </div>
+    <div class="small text-center opacity-75 mt-2" id="np-sleep"></div>
+  </div>
+</div>
+
+<!-- Modálne okná -->
+<div class="modal fade" id="modal-edit" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
+    <form class="modal-content" id="form-edit">
+      <div class="modal-header"><h5 class="modal-title">Upraviť skladbu</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button></div>
+      <div class="modal-body">
+        <input type="hidden" name="id">
+        <div class="d-flex gap-3 mb-3 align-items-center">
+          <img id="edit-cover" class="rounded" width="96" height="96" alt="" style="object-fit:cover">
+          <div><label class="form-label small mb-1">Obal (obrázok)</label><input type="file" name="cover" accept="image/*" class="form-control form-control-sm"></div>
+        </div>
+        <div class="mb-2"><label class="form-label small mb-1">Názov</label><input class="form-control" name="title" required></div>
+        <div class="mb-2"><label class="form-label small mb-1">Interpret</label><input class="form-control" name="artist" list="dl-artists"></div>
+        <div class="mb-2"><label class="form-label small mb-1">Album</label><input class="form-control" name="album" list="dl-albums"></div>
+        <div class="row g-2">
+          <div class="col-6"><label class="form-label small mb-1">Žáner</label><input class="form-control" name="genre" list="dl-genres"></div>
+          <div class="col-3"><label class="form-label small mb-1">Rok</label><input class="form-control" name="year" inputmode="numeric"></div>
+          <div class="col-3"><label class="form-label small mb-1">Č. stopy</label><input class="form-control" name="track_no" inputmode="numeric"></div>
+        </div>
+        <div class="small text-body-secondary mt-3" id="edit-info"></div>
+        <datalist id="dl-artists"></datalist><datalist id="dl-albums"></datalist><datalist id="dl-genres"></datalist>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Zrušiť</button><button class="btn btn-primary">Uložiť</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="modal-playlist" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Pridať do playlistu</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button></div>
+      <div class="modal-body">
+        <form class="input-group mb-3" id="form-new-pl"><input class="form-control" name="name" placeholder="Nový playlist…" required><button class="btn btn-primary"><i class="bi bi-plus-lg"></i> Vytvoriť</button></form>
+        <div class="list-group" id="pl-pick"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="modal-dialog" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <form class="modal-content" id="form-dialog">
+      <div class="modal-header"><h5 class="modal-title" id="dlg-title"></h5></div>
+      <div class="modal-body"><p id="dlg-text" class="mb-2"></p><input class="form-control d-none" id="dlg-input"></div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Zrušiť</button><button class="btn btn-primary" id="dlg-ok">OK</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="modal-eq" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title"><i class="bi bi-sliders"></i> Ekvalizér</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button></div>
+      <div class="modal-body">
+        <div class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" id="eq-on"><label class="form-check-label" for="eq-on">Zapnúť ekvalizér</label></div>
+        <select class="form-select mb-3" id="eq-preset"></select>
+        <div class="eq-bands" id="eq-bands"></div>
+        <p class="small text-body-secondary mt-3 mb-0">Na iPhone môže zapnutý ekvalizér obmedziť prehrávanie na pozadí.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container position-fixed top-0 end-0 p-3" id="toasts"></div>
+<audio id="audio" preload="metadata"></audio>
+
+<script>
+  window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;
+  window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin']], JSON_UNESCAPED_UNICODE) ?>;
+</script>
+<?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/app.js']); ?>

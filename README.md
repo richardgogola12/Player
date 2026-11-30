@@ -1,0 +1,61 @@
+# Player – webový hudobný prehrávač
+
+Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Funguje na počítači aj na mobile a dá sa nainštalovať ako aplikácia (PWA).
+
+## Funkcie
+
+- **Účty:** registrácia, prihlásenie heslom a **prihlásenie odtlačkom prsta** (passkeys / WebAuthn: Touch ID, Face ID, Android, Windows Hello, bezpečnostný kľúč)
+- **Knižnica:** skladby, interpreti, albumy, žánre, obľúbené, nedávno hrané, najhranejšie, vyhľadávanie (bez diakritiky), triedenie
+- **Prehrávanie:** fronta (prehrať ako ďalšie, pridať do fronty, presúvanie, uloženie ako playlist), náhodne, opakovanie (všetko/jedna), pretáčanie, hlasitosť, rýchlosť 0,75×–2×, **ekvalizér** s predvoľbami, **časovač vypnutia**, ovládanie zo zamknutej obrazovky a slúchadiel (Media Session), klávesové skratky, zapamätanie si poslednej skladby a pozície
+- **Playlisty:** vytváranie, premenovanie, zmena poradia, mazanie
+- **Upload:** viac súborov naraz aj celý priečinok, drag & drop, automatické načítanie tagov (ID3, Vorbis, MP4) a obalu albumu, úprava údajov a obalu
+- **Dizajn:** moderný tmavý/svetlý vzhľad, mobilné ovládanie (spodná navigácia, celoobrazovkový prehrávač)
+- **PWA:** inštalácia na plochu, offline stránka, cache statických súborov a obalov
+- **Administrácia:** prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
+
+## Podporované formáty
+
+| Prehrávajú sa priamo v prehliadači | Bez konverzie väčšinou nehrajú |
+|---|---|
+| MP3, M4A/AAC/MP4, OGG/OGA, OPUS, WAV, FLAC, WEBM/WEBA | WMA, AIFF, APE, ALAC, AMR |
+
+Ak je na serveri dostupný **ffmpeg** (a PHP funkcia `exec`), nenatívne formáty sa pri nahraní automaticky skonvertujú do MP3. Bez ffmpeg sa uložia, ale prehliadač ich nemusí prehrať (Safari zvládne AIFF a ALAC). FLAC a OPUS nemusia ísť na starších iPhonoch (iOS < 17).
+
+## Inštalácia
+
+1. Nahrajte súbory na server (napr. do priečinka `/player/`).
+2. Uistite sa, že PHP môže zapisovať do koreňa aplikácie (kvôli `config.php`) a do `storage/`.
+3. Otvorte `https://vasa-domena.sk/player/install.php`, vyplňte údaje k MySQL a admin účet.
+4. Inštalátor vytvorí tabuľky s prefixom `player_`, zapíše `config.php` a zamkne sa. Potom ho môžete zmazať v Administrácii → Upratovanie.
+
+**Požiadavky:** PHP 8.0+, rozšírenia `pdo_mysql`, `openssl`, `mbstring`, `fileinfo` (odporúčané `gd`), MySQL 5.7+ / MariaDB 10.3+. Pre odtlačok prsta je nutné **HTTPS**.
+
+Limit veľkosti uploadu nastavujú `.htaccess` (mod_php) a `.user.ini` (PHP-FPM) na 256 MB; hosting ho môže obmedziť.
+
+## Bezpečnosť a viac aplikácií na jednom serveri
+
+- Session má **vlastný unikátny názov** cookie (vygeneruje ho inštalátor), cookie platí **len pre cestu aplikácie**, session súbory sa ukladajú do vlastného `storage/sessions` a všetky dáta sú pod kľúčom `$_SESSION['player']`. Prihlásenie sa tak nebije s inými PHP aplikáciami na serveri.
+- Heslá: `password_hash`, ochrana proti hádaniu (max. 8 neúspešných pokusov / 15 min / IP), CSRF tokeny, `session_regenerate_id` pri prihlásení.
+- Hudba nie je verejne dostupná: `storage/` je zakázaný cez `.htaccess` a súbory sa streamujú cez `stream.php` len prihlásenému vlastníkovi (s podporou pretáčania – HTTP Range).
+- `config.php` s heslom do databázy je v `.gitignore` – **nikdy ho necommitujte**. Vzor je v `config.example.php`.
+
+### Nginx
+
+Ak server beží na Nginx, `.htaccess` sa neuplatní. Pridajte:
+
+```nginx
+location ~ ^/player/(storage|inc)/ { deny all; }
+location = /player/config.php { deny all; }
+client_max_body_size 260m;
+```
+
+## Štruktúra
+
+```
+index.php        aplikácia (SPA)          api.php      JSON API
+login.php        prihlásenie              stream.php   streamovanie hudby
+register.php     registrácia              cover.php    obaly albumov
+admin.php        administrácia            manifest.php, sw.js  PWA
+install.php      inštalátor               inc/         PHP knižnice (DB, session, WebAuthn, upratovanie)
+assets/          CSS, JS, ikony, Bootstrap   storage/  hudba, obaly, session (mimo webu)
+```

@@ -1,0 +1,16 @@
+# Konfigurácia s heslom do DB – NIKDY necommitovať
+/config.php
+
+# Používateľské dáta
+/storage/music/*
+/storage/covers/*
+/storage/sessions/*
+/storage/tmp/*
+/storage/install.lock
+!/storage/**/.gitkeep
+
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

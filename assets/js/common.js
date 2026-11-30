@@ -1,0 +1,132 @@
+/* Spoločné pomocné funkcie (API, WebAuthn, téma, PWA). */
+(function () {
+  'use strict';
+  const BASE = window.PLAYER_BASE || '/';
+
+  async function api(action, data, opts = {}) {
+    const init = { method: data === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: {} };
+    if (data !== undefined) {
+      init.headers['X-CSRF-Token'] = window.PLAYER_CSRF || '';
+      if (data instanceof FormData) {
+        init.body = data;
+      } else {
+        init.headers['Content-Type'] = 'application/json';
+        init.body = JSON.stringify(data);
+      }
+    }
+    const res = await fetch(BASE + 'api.php?action=' + encodeURIComponent(action), init);
+    let json = null;
+    try { json = await res.json(); } catch (e) { /* ignore */ }
+    if (res.status === 401 && !opts.noRedirect) { location.href = BASE + 'login.php'; }
+    if (!res.ok || !json || json.error) {
+      throw new Error((json && json.error) || ('Chyba ' + res.status));
+    }
+    return json;
+  }
+
+  const b64u = {
+    enc(buf) {
+      const bytes = new Uint8Array(buf);
+      let s = '';
+      for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    },
+    dec(str) {
+      str = str.replace(/-/g, '+').replace(/_/g, '/');
+      while (str.length % 4) str += '=';
+      const bin = atob(str);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out.buffer;
+    }
+  };
+
+  const webauthn = {
+    supported() {
+      return !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+    },
+    async platformAvailable() {
+      try { return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch (e) { return false; }
+    },
+    async register(name) {
+      const { publicKey } = await api('wa_register_options', {});
+      publicKey.challenge = b64u.dec(publicKey.challenge);
+      publicKey.user.id = b64u.dec(publicKey.user.id);
+      publicKey.excludeCredentials = (publicKey.excludeCredentials || []).map(c => ({ ...c, id: b64u.dec(c.id) }));
+      const cred = await navigator.credentials.create({ publicKey });
+      return api('wa_register_verify', {
+        name,
+        id: cred.id,
+        clientDataJSON: b64u.enc(cred.response.clientDataJSON),
+        attestationObject: b64u.enc(cred.response.attestationObject)
+      });
+    },
+    async login(username) {
+      const { publicKey } = await api('wa_login_options', { username: username || '' }, { noRedirect: true });
+      publicKey.challenge = b64u.dec(publicKey.challenge);
+      publicKey.allowCredentials = (publicKey.allowCredentials || []).map(c => ({ ...c, id: b64u.dec(c.id) }));
+      const cred = await navigator.credentials.get({ publicKey });
+      return api('wa_login_verify', {
+        id: cred.id,
+        clientDataJSON: b64u.enc(cred.response.clientDataJSON),
+        authenticatorData: b64u.enc(cred.response.authenticatorData),
+        signature: b64u.enc(cred.response.signature),
+        userHandle: cred.response.userHandle ? b64u.enc(cred.response.userHandle) : null
+      }, { noRedirect: true });
+    },
+    friendlyError(e) {
+      if (!e) return 'Neznáma chyba';
+      if (e.name === 'NotAllowedError') return 'Overenie bolo zrušené alebo vypršal čas.';
+      if (e.name === 'InvalidStateError') return 'Toto zariadenie už je zaregistrované.';
+      if (e.name === 'SecurityError') return 'Odtlačok prsta funguje len cez HTTPS.';
+      return e.message || String(e);
+    }
+  };
+
+  function setTheme(t) {
+    document.documentElement.setAttribute('data-bs-theme', t);
+    try { localStorage.setItem('player.theme', t); } catch (e) { /* ignore */ }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = t === 'light' ? '#f6f7fb' : '#0f1115';
+  }
+  function toggleTheme() {
+    setTheme(document.documentElement.getAttribute('data-bs-theme') === 'light' ? 'dark' : 'light');
+  }
+
+  function toast(msg, type = 'dark', delay = 3500) {
+    const box = document.getElementById('toasts');
+    if (!box || !window.bootstrap) { console.log(msg); return; }
+    const el = document.createElement('div');
+    el.className = 'toast align-items-center border-0 text-bg-' + type;
+    el.setAttribute('role', 'status');
+    el.innerHTML = '<div class="d-flex"><div class="toast-body"></div><button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Zavrieť"></button></div>';
+    el.querySelector('.toast-body').textContent = msg;
+    box.appendChild(el);
+    const t = new bootstrap.Toast(el, { delay });
+    el.addEventListener('hidden.bs.toast', () => el.remove());
+    t.show();
+  }
+
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register(BASE + 'sw.js', { scope: BASE }).catch(() => {});
+    });
+  }
+
+  // PWA inštalácia
+  let deferredPrompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    document.querySelectorAll('[data-pwa-install]').forEach(b => b.classList.remove('d-none'));
+  });
+  async function installPwa() {
+    if (!deferredPrompt) return false;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    return true;
+  }
+
+  window.Player = { BASE, api, b64u, webauthn, toast, setTheme, toggleTheme, installPwa, canInstall: () => !!deferredPrompt };
+})();

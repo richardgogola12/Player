@@ -1,0 +1,39 @@
+# Player – ochrana súborov (Apache)
+Options -Indexes
+
+<IfModule mod_php.c>
+  php_value upload_max_filesize 256M
+  php_value post_max_size 260M
+  php_value max_execution_time 300
+</IfModule>
+<IfModule mod_php7.c>
+  php_value upload_max_filesize 256M
+  php_value post_max_size 260M
+  php_value max_execution_time 300
+</IfModule>
+
+<FilesMatch "^(config\.php|config\.example\.php|\.user\.ini|README\.md|\.gitignore)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule (^|/)\.git - [F,L]
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+</IfModule>
+
+<Files "sw.js">
+  <IfModule mod_headers.c>
+    Header set Cache-Control "no-cache"
+    Header set Service-Worker-Allowed "./"
+  </IfModule>
+</Files>
