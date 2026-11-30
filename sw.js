@@ -1,5 +1,5 @@
 /* Service worker – PWA: offline shell, cache statických súborov a obalov. */
-const VERSION = 'player-v1.0.0';
+const VERSION = 'player-v1.1.0';
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
 const STATIC = [
   'assets/css/app.css',

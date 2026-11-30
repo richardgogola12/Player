@@ -41,6 +41,8 @@ page_head('Prehrávač', 'app-page');
         <i class="bi bi-search"></i>
         <input type="search" id="search" class="form-control" placeholder="Hľadať skladby, interpretov, albumy…" autocomplete="off" aria-label="Hľadať">
       </div>
+      <?php theme_switch('d-none d-sm-inline-flex'); ?>
+      <button class="btn btn-icon d-sm-none" data-action="toggle-theme" aria-label="Prepnúť tému"><i class="bi bi-circle-half fs-5"></i></button>
       <div class="dropdown">
         <button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="Účet"><i class="bi bi-person-circle fs-4"></i></button>
         <ul class="dropdown-menu dropdown-menu-end shadow">

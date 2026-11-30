@@ -83,15 +83,24 @@
     }
   };
 
-  function setTheme(t) {
-    document.documentElement.setAttribute('data-bs-theme', t);
-    try { localStorage.setItem('player.theme', t); } catch (e) { /* ignore */ }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = t === 'light' ? '#f6f7fb' : '#0f1115';
-  }
+  function setTheme(t) { if (window.PLAYER_THEME) window.PLAYER_THEME.set(t); }
   function toggleTheme() {
     setTheme(document.documentElement.getAttribute('data-bs-theme') === 'light' ? 'dark' : 'light');
   }
+  function markTheme() {
+    const mode = window.PLAYER_THEME ? window.PLAYER_THEME.get() : 'auto';
+    document.querySelectorAll('[data-set-theme]').forEach(b => {
+      const on = b.dataset.setTheme === mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-set-theme]');
+    if (b) { setTheme(b.dataset.setTheme); }
+  });
+  document.addEventListener('player:theme', markTheme);
+  document.addEventListener('DOMContentLoaded', markTheme);
 
   function toast(msg, type = 'dark', delay = 3500) {
     const box = document.getElementById('toasts');
@@ -128,5 +137,5 @@
     return true;
   }
 
-  window.Player = { BASE, api, b64u, webauthn, toast, setTheme, toggleTheme, installPwa, canInstall: () => !!deferredPrompt };
+  window.Player = { markTheme, BASE, api, b64u, webauthn, toast, setTheme, toggleTheme, installPwa, canInstall: () => !!deferredPrompt };
 })();

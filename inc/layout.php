@@ -29,14 +29,53 @@ function page_head(string $title, string $bodyClass = ''): void
 <link rel="apple-touch-icon" href="<?= $bp ?>assets/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="<?= e(asset('assets/vendor/bootstrap/bootstrap.min.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('assets/vendor/bootstrap-icons/bootstrap-icons.min.css')) ?>">
-<link rel="stylesheet" href="<?= e(asset('assets/css/app.css')) ?>">
+<?php
+    // Vlastné CSS vkladáme priamo do stránky – dizajn funguje aj vtedy, keď sa súbor nenahrá alebo ho server zablokuje.
+    $css = @file_get_contents(PLAYER_ROOT . '/assets/css/app.css');
+    if ($css !== false && $css !== '') {
+        echo "<style id=\"app-css\">\n" . $css . "\n</style>\n";
+    } else {
+        echo '<link rel="stylesheet" href="' . e(asset('assets/css/app.css')) . '">' . "\n";
+    }
+    ?>
 <script>
-  (function(){try{var t=localStorage.getItem('player.theme');if(t){document.documentElement.setAttribute('data-bs-theme',t);}}catch(e){}})();
   window.PLAYER_BASE = <?= json_encode(base_path()) ?>;
+  // Téma: "auto" (podľa systému), "light" alebo "dark".
+  (function () {
+    var mode = 'auto';
+    try { mode = localStorage.getItem('player.theme') || 'auto'; } catch (e) {}
+    var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    function apply() {
+      var m = mode === 'auto' ? (mq && !mq.matches ? 'light' : 'dark') : mode;
+      document.documentElement.setAttribute('data-bs-theme', m);
+      document.documentElement.setAttribute('data-theme-mode', mode);
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.content = m === 'light' ? '#f6f7fb' : '#0f1115';
+    }
+    window.PLAYER_THEME = {
+      get: function () { return mode; },
+      set: function (m) { mode = m; try { localStorage.setItem('player.theme', m); } catch (e) {} apply(); document.dispatchEvent(new CustomEvent('player:theme')); }
+    };
+    if (mq && mq.addEventListener) mq.addEventListener('change', function () { if (mode === 'auto') apply(); });
+    apply();
+  })();
 </script>
 </head>
 <body class="<?= e($bodyClass) ?>">
+<?php if (strpos($bodyClass, 'app-page') === false): ?>
+<div class="theme-float"><?php theme_switch(); ?></div>
+<?php endif; ?>
 <?php
+}
+
+/** Prepínač témy: svetlá / podľa systému / tmavá. */
+function theme_switch(string $extra = ''): void
+{
+    ?><div class="theme-switch <?= e($extra) ?>" role="group" aria-label="Téma">
+  <button type="button" data-set-theme="light" title="Svetlá téma" aria-label="Svetlá téma"><i class="bi bi-sun"></i></button>
+  <button type="button" data-set-theme="auto" title="Podľa systému" aria-label="Téma podľa systému"><i class="bi bi-circle-half"></i></button>
+  <button type="button" data-set-theme="dark" title="Tmavá téma" aria-label="Tmavá téma"><i class="bi bi-moon-stars"></i></button>
+</div><?php
 }
 
 function page_foot(array $scripts = []): void

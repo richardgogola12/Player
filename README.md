@@ -9,7 +9,7 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Prehrávanie:** fronta (prehrať ako ďalšie, pridať do fronty, presúvanie, uloženie ako playlist), náhodne, opakovanie (všetko/jedna), pretáčanie, hlasitosť, rýchlosť 0,75×–2×, **ekvalizér** s predvoľbami, **časovač vypnutia**, ovládanie zo zamknutej obrazovky a slúchadiel (Media Session), klávesové skratky, zapamätanie si poslednej skladby a pozície
 - **Playlisty:** vytváranie, premenovanie, zmena poradia, mazanie
 - **Upload:** viac súborov naraz aj celý priečinok, drag & drop, automatické načítanie tagov (ID3, Vorbis, MP4) a obalu albumu, úprava údajov a obalu
-- **Dizajn:** moderný tmavý/svetlý vzhľad, mobilné ovládanie (spodná navigácia, celoobrazovkový prehrávač)
+- **Dizajn:** svetlá, tmavá alebo automatická téma (podľa systému) s prepínačom v hornej lište, mobilné ovládanie (spodná navigácia, celoobrazovkový prehrávač)
 - **PWA:** inštalácia na plochu, offline stránka, cache statických súborov a obalov
 - **Administrácia:** prehľad, správa používateľov (admin práva, reset hesla, zmazanie), všetky skladby, **upratovanie projektu** (osirelé súbory, chýbajúce súbory, nepoužívané obaly, dočasné súbory, expirované session, staré záznamy, prázdne playlisty, optimalizácia tabuliek, zmazanie install.php), nastavenia registrácie, kontrola tabuliek, záznam akcií
 
@@ -26,7 +26,8 @@ Ak je na serveri dostupný **ffmpeg** (a PHP funkcia `exec`), nenatívne formát
 1. Nahrajte súbory na server (napr. do priečinka `/player/`).
 2. Uistite sa, že PHP môže zapisovať do koreňa aplikácie (kvôli `config.php`) a do `storage/`.
 3. Otvorte `https://vasa-domena.sk/player/install.php`, vyplňte údaje k MySQL a admin účet.
-4. Inštalátor vytvorí tabuľky s prefixom `player_`, zapíše `config.php` a zamkne sa. Potom ho môžete zmazať v Administrácii → Upratovanie.
+4. Ak niečo nefunguje, otvorte `check.php` – ukáže chýbajúce alebo prázdne súbory, práva, PHP rozšírenia a spojenie s databázou.
+5. Inštalátor vytvorí tabuľky s prefixom `player_`, zapíše `config.php` a zamkne sa. Potom ho môžete zmazať v Administrácii → Upratovanie.
 
 **Požiadavky:** PHP 8.0+, rozšírenia `pdo_mysql`, `openssl`, `mbstring`, `fileinfo` (odporúčané `gd`), MySQL 5.7+ / MariaDB 10.3+. Pre odtlačok prsta je nutné **HTTPS**.
 

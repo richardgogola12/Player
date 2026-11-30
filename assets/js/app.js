@@ -216,7 +216,7 @@
     $('#np-context').textContent = S.context ? 'Hrá z: ' + S.context : 'Práve hrá';
     document.title = t ? `${t.title} – ${t.artist || ''}` : 'Prehrávač';
     updateFav();
-    $$('.track-row').forEach(r => r.classList.toggle('playing', t && +r.dataset.id === t.id));
+    $$('.track-row').forEach(r => r.classList.toggle('playing', !!(t && +r.dataset.id === t.id)));
     if ('mediaSession' in navigator && t) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: t.title, artist: t.artist, album: t.album,
@@ -1044,7 +1044,6 @@
   async function renderSettings(view) {
     viewTitle = 'Nastavenia';
     const totalSize = S.tracks.reduce((a, t) => a + t.size, 0), totalDur = S.tracks.reduce((a, t) => a + (t.duration || 0), 0);
-    const theme = document.documentElement.getAttribute('data-bs-theme');
     view.innerHTML = headerHtml({ title: 'Nastavenia', sub: esc(USER.username) }) + `
       <div class="row g-3">
         <div class="col-lg-6">
@@ -1060,9 +1059,10 @@
         <div class="col-lg-6">
           <div class="card mb-3"><div class="card-body">
             <h2 class="h5"><i class="bi bi-palette"></i> Vzhľad</h2>
-            <div class="btn-group" role="group">
-              <button class="btn btn-outline-secondary${theme === 'dark' ? ' active' : ''}" data-theme="dark"><i class="bi bi-moon"></i> Tmavý</button>
-              <button class="btn btn-outline-secondary${theme === 'light' ? ' active' : ''}" data-theme="light"><i class="bi bi-sun"></i> Svetlý</button>
+            <div class="theme-switch theme-switch-lg mb-2" role="group" aria-label="Téma">
+              <button type="button" data-set-theme="light"><i class="bi bi-sun"></i> Svetlá</button>
+              <button type="button" data-set-theme="auto"><i class="bi bi-circle-half"></i> Automaticky</button>
+              <button type="button" data-set-theme="dark"><i class="bi bi-moon-stars"></i> Tmavá</button>
             </div>
             <button class="btn btn-outline-primary ms-2 ${P.canInstall() ? '' : 'd-none'}" data-pwa-install data-action="install"><i class="bi bi-download"></i> Nainštalovať aplikáciu</button>
           </div></div>
@@ -1087,7 +1087,7 @@
           <span><kbd>←</kbd> <kbd>→</kbd> pretáčanie ±10 s</span><span><kbd>↑</kbd> <kbd>↓</kbd> hlasitosť</span><span><kbd>M</kbd> stlmiť</span><span><kbd>S</kbd> náhodne</span><span><kbd>R</kbd> opakovanie</span><span><kbd>F</kbd> obľúbené</span><span><kbd>/</kbd> hľadať</span></div>
         </div></div></div>
       </div>`;
-    $$('[data-theme]', view).forEach(b => b.addEventListener('click', () => { P.setTheme(b.dataset.theme); render(); }));
+    P.markTheme();
     $('#pw-form', view).addEventListener('submit', async (e) => {
       e.preventDefault();
       try { await P.api('change_password', { current: e.target.current.value, new: e.target.new.value }); e.target.reset(); P.toast('Heslo zmenené', 'success'); }
