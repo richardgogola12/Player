@@ -1789,7 +1789,7 @@
   }
   async function plFolderMenu(pl, fid) {
     const tree = plTree(pl.id), f = tree.f.find(x => x.id === fid); if (!f) return;
-    const r = await choose('📁 ' + f.name, [['play', '▶ Prehrať zložku'], ['add', '↪ Presunúť sem skladby…'], ['sub', '＋ Nová podzložka'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
+    const r = await choose('📁 ' + f.name, [['play', '▶ Prehrať zložku'], ['add', '↪ Presunúť sem skladby…'], ['upload', '⇪ Nahrať sem hudbu'], ['sub', '＋ Nová podzložka'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
     if (r === 'play') {
       const ds = new Set(plFolderDesc(tree, fid));
       const ids = plTreeOrder(pl, tree).map(pos => pl.tracks[pos]).filter(tid => ds.has(plFolderOfTrack(tree, tid)));
@@ -1809,7 +1809,8 @@
       if (res !== '__ok' || !chosen.length) return;
       const t2 = plTree(pl.id); chosen.forEach(tid => { t2.of[tid] = fid; }); FOLD_OPEN.add(fid); saveFoldOpen();
       savePlTree(pl.id, t2); render(); P.toast(`Presunuté: ${chosen.length}`);
-    } else if (r === 'sub') plNewFolder(pl, fid);
+    } else if (r === 'upload') location.hash = '#upload/pl:' + pl.id + ':' + fid;
+    else if (r === 'sub') plNewFolder(pl, fid);
     else if (r === 'rename') {
       const name = await promptDlg('Premenovať zložku', f.name); if (!name) return;
       const t2 = plTree(pl.id); t2.f = t2.f.map(x => x.id === fid ? Object.assign({}, x, { name: name.slice(0, 80) }) : x); savePlTree(pl.id, t2); render();
@@ -2161,11 +2162,12 @@
   async function treeMenu(key) {
     const kind = key[0], id = key.slice(2);
     if (kind === 'f') {
-      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
+      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['upload', '⇪ Nahrať sem hudbu'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
       if (r === 'open') location.hash = '#folder/' + id;
       else if (r === 'play') { const l = folderTracks(id); if (l.length) playList(l.map(t => t.id), 0, (folders().find(x => x.id === id) || {}).name); else P.toast('Zložka je prázdna', 'warning'); }
       else if (r === 'sub') newFolder(id);
       else if (r === 'new-pl') newPlaylist(id);
+      else if (r === 'upload') location.hash = '#upload/grp:' + id;
       else if (r === 'rename') renameFolder(id);
       else if (r === 'move') moveItem(key);
       else if (r === 'delete') deleteFolder(id);
@@ -2444,6 +2446,7 @@
           + `<button class="btn btn-outline-secondary btn-pill" data-action="folder-new-pl" data-id="${esc(id)}"><i class="bi bi-plus-lg"></i> Playlist</button>
           <button class="btn btn-outline-secondary btn-pill" data-action="folder-new" data-id="${esc(id)}"><i class="bi bi-folder-plus"></i> Podzložka</button>
           ${n || folderChildren(id).fs.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
+          <a class="btn btn-outline-secondary btn-pill" href="#upload/grp:${esc(id)}" title="Nahrať priečinky ako playlisty do tejto zložky"><i class="bi bi-cloud-arrow-up"></i> Nahrať sem</a>
           <button class="btn btn-outline-secondary btn-pill" data-tree-menu="f:${esc(id)}" aria-label="Možnosti zložky"><i class="bi bi-three-dots"></i></button>` })
         + (n || folderChildren(id).fs.length ? `<div class="tree tree-page tree-root">${treeHtml(id, 'page')}</div>`
           : '<div class="empty"><i class="bi bi-folder2-open"></i><p>Zložka je prázdna. Vytvorte v nej playlist alebo doň presuňte existujúci cez <i class="bi bi-three-dots-vertical"></i> na stránke Playlisty.</p></div>');
@@ -2479,6 +2482,7 @@
           <ul class="dropdown-menu shadow"><li><button class="dropdown-item" data-action="pl-rename" data-id="${pl.id}"><i class="bi bi-pencil"></i> Premenovať</button></li>
           <li><button class="dropdown-item" data-action="pl-queue" data-id="${pl.id}"><i class="bi bi-list-ol"></i> Pridať do fronty</button></li>
           <li><button class="dropdown-item" data-action="pl-share" data-id="${pl.id}"><i class="bi bi-share"></i> Zdieľať odkazom</button></li>
+          <li><a class="dropdown-item" href="#upload/pl:${pl.id}:"><i class="bi bi-cloud-arrow-up"></i> Nahrať sem hudbu</a></li>
           <li><button class="dropdown-item" data-action="plf-new" data-id="${pl.id}"><i class="bi bi-folder-plus"></i> Nová zložka pre skladby</button></li>
           <li><button class="dropdown-item" data-action="pl-move" data-key="p:${pl.id}"><i class="bi bi-folder-symlink"></i> Presunúť playlist do zložky</button></li>
           <li><button class="dropdown-item text-danger" data-action="pl-delete" data-id="${pl.id}"><i class="bi bi-trash"></i> Zmazať playlist</button></li></ul></div>` })
@@ -3243,17 +3247,66 @@
   }));
 
   // ------------------------------------------------------------------ upload
+
+  /* ---------- cieľ nahrávania (výber na stránke Nahrať – hlavne pre mobil, kde nejde ťahanie) ---------- */
+  const UPDEST = { v: '' };
+  try { UPDEST.v = sessionStorage.getItem('player.upDest') || ''; } catch (e) { /* ignore */ }
+  function upDestParse(v) {
+    if (!v) return null;
+    if (v.startsWith('grp:')) { const fid = v.slice(4); return !fid || folders().some(f => f.id === fid) ? { kind: 'grp', fid } : null; }
+    if (v.startsWith('pl:')) { const [, id, base = ''] = v.split(':'); const pl = S.playlists.find(p => p.id === +id); if (!pl) return null; return { kind: 'pl', plId: pl.id, base: base && plTree(pl.id).f.some(f => f.id === base) ? base : '' }; }
+    return null;
+  }
+  function upDestOptions() {
+    const o = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+    let h = o('', 'Nezaraďovať – len do knižnice');
+    h += '<optgroup label="Priečinky → playlisty (a zložky)">' + o('grp:', 'Playlisty (hlavná úroveň)');
+    const walk = (pid, d) => folderChildren(pid).fs.forEach(f => { h += o('grp:' + f.id, '  '.repeat(d + 1) + '📁 ' + f.name); walk(f.id, d + 1); });
+    walk('', 0);
+    h += o('__newf', '＋ Nová zložka…') + '</optgroup><optgroup label="Do playlistu (podpriečinky → zložky v playliste)">';
+    orderedPlaylists().forEach(pl => {
+      h += o('pl:' + pl.id + ':', '🎵 ' + pl.name);
+      const tree = plTree(pl.id);
+      const w2 = (pid, d) => plFolderKids(tree, pid).forEach(f => { h += o('pl:' + pl.id + ':' + f.id, '  '.repeat(d + 1) + '📁 ' + f.name); w2(f.id, d + 1); });
+      w2('', 0);
+    });
+    return h + o('__newpl', '＋ Nový playlist…') + '</optgroup>';
+  }
+  function upDestHelp(v) {
+    const d = upDestParse(v);
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const tip = ios ? ' <span class="text-warning-emphasis">Na iPhone/iPade sa dajú vybrať len súbory, nie celý priečinok – vyberte preto cieľ tu.</span>' : '';
+    if (!d) return 'Skladby sa len pridajú do knižnice.' + tip;
+    if (d.kind === 'grp') { const f = folders().find(x => x.id === d.fid); return `Každý vybraný priečinok sa stane playlistom${f ? ` v zložke „${esc(f.name)}“` : ''}, nadradené priečinky zložkami. Voľné súbory pôjdu do playlistu, ktorého názov zadáte. Existujúce s rovnakým názvom sa použijú znova.` + tip; }
+    const pl = S.playlists.find(p => p.id === d.plId), bf = d.base ? plTree(d.plId).f.find(f => f.id === d.base) : null;
+    return `Skladby sa pridajú do playlistu „${esc(pl.name)}“${bf ? ` do zložky „${esc(bf.name)}“` : ''}; podpriečinky sa stanú zložkami v playliste.` + tip;
+  }
+  /** Pripraví cieľ podľa výberu; false = používateľ zrušil. */
+  async function upDestPrepare(files) {
+    const d = upDestParse(UPDEST.v); if (!d) return null;
+    if (d.kind === 'grp' && files.some(f => !f.path)) {
+      const name = await promptDlg('Názov playlistu pre vybrané súbory', 'Nahraté ' + new Date().toLocaleDateString('sk-SK'), 'Nahrať');
+      if (!name) return false;
+      d.looseName = name;
+    }
+    return d;
+  }
   function renderUpload(view) {
     viewTitle = 'Nahrať hudbu';
     const fm = S.formats;
     const native = Object.keys(fm).filter(k => fm[k].native);
     const other = Object.keys(fm).filter(k => !fm[k].native);
     view.innerHTML = headerHtml({ title: 'Nahrať hudbu', sub: `Max. veľkosť súboru: ${fmtBytes(S.maxUpload)}` }) + `
+      <div class="card mb-3 up-dest"><div class="card-body">
+        <label class="form-label fw-semibold mb-1" for="up-dest"><i class="bi bi-diagram-3"></i> Kam zaradiť nahraté skladby</label>
+        <select class="form-select" id="up-dest">${upDestOptions()}</select>
+        <div class="form-text" id="up-dest-help"></div>
+      </div></div>
       <div class="drop-zone" id="drop">
         <input type="file" id="file-input" multiple accept="audio/*,.lrc,${Object.keys(fm).map(e => '.' + e).join(',')}" hidden>
         <input type="file" id="folder-input" webkitdirectory directory multiple hidden>
         <i class="bi bi-cloud-arrow-up"></i>
-        <div class="fs-5 fw-semibold">Pretiahnite sem súbory alebo celé priečinky</div>
+        <div class="fs-5 fw-semibold"><span class="dz-mouse">Pretiahnite sem súbory alebo celé priečinky</span><span class="dz-touch">Vyberte skladby alebo celý priečinok</span></div>
         <div class="text-body-secondary small mb-3">Priečinky sa prehľadajú aj s podpriečinkami. Názov, interpret, album a obal sa načítajú z tagov; ak album chýba, použije sa názov priečinka.</div>
         <div class="d-flex gap-2 flex-wrap justify-content-center">
           <button type="button" class="btn btn-primary btn-pill" id="pick-files"><i class="bi bi-file-earmark-music"></i> Vybrať súbory</button>
@@ -3271,13 +3324,31 @@
         <p class="mb-0 text-body-secondary">Pozn.: FLAC a OPUS na starších iPhonoch (iOS &lt; 17) nemusia fungovať; MP3 a AAC/M4A fungujú všade.</p>
       </div></div>`;
     const input = $('#file-input', view), drop = $('#drop', view);
-    input.addEventListener('change', () => { queueUploads([...input.files].map(f => ({ file: f, path: '' }))); input.value = ''; });
+    const sel = $('#up-dest', view);
+    if (route.arg && UPDEST.fromHash !== location.hash) { UPDEST.v = route.arg; UPDEST.fromHash = location.hash; }
+    sel.value = UPDEST.v; if (sel.value !== UPDEST.v) { UPDEST.v = ''; sel.value = ''; }
+    const help = () => { $('#up-dest-help', view).innerHTML = upDestHelp(UPDEST.v); };
+    help();
+    sel.addEventListener('change', async () => {
+      if (sel.value === '__newpl' || sel.value === '__newf') {
+        const isPl = sel.value === '__newpl';
+        const name = await promptDlg(isPl ? 'Nový playlist' : 'Nová zložka playlistov', '', 'Vytvoriť');
+        if (!name) { sel.value = UPDEST.v; return; }
+        if (isPl) { const r = await P.api('playlist_create', { name: name.slice(0, 120) }); S.playlists.push({ id: r.id, name: name.slice(0, 120), tracks: [] }); renderSidePlaylists(); UPDEST.v = 'pl:' + r.id + ':'; }
+        else { const fid = ensureGroupFolder('', [name]); savePrefs(); renderSidePlaylists(); UPDEST.v = 'grp:' + fid; }
+        sel.innerHTML = upDestOptions(); sel.value = UPDEST.v;
+      } else UPDEST.v = sel.value;
+      try { sessionStorage.setItem('player.upDest', UPDEST.v); } catch (e) { /* ignore */ }
+      help();
+    });
+    const go = async (files) => { const dest = await upDestPrepare(files); if (dest !== false) queueUploads(files, dest); };
+    input.addEventListener('change', () => { go([...input.files].map(f => ({ file: f, path: '' }))); input.value = ''; });
     $('#pick-files', view).addEventListener('click', () => input.click());
     $('#pick-folder', view).addEventListener('click', () => $('#folder-input', view).click());
     $('#folder-input', view).addEventListener('change', (e) => {
       const files = [...e.target.files].map(f => ({ file: f, path: (f.webkitRelativePath || '').split('/').slice(0, -1).join('/') }));
       if (!files.length) P.toast('Priečinok je prázdny alebo ho prehliadač nevie načítať', 'warning');
-      queueUploads(files); e.target.value = '';
+      go(files); e.target.value = '';
     });
     drawUploads();
   }
@@ -3338,8 +3409,8 @@
         if (n) P.toast(`Nahrávam ${n} ${plural(n, 'skladbu', 'skladby', 'skladieb')} → ${tg.short}. Priebeh vidíte v „Nahrať hudbu“.`, 'secondary', 5000);
         return;
       }
-      if (route.name !== 'upload') location.hash = '#upload';
-      queueUploads(files);
+      if (route.name !== 'upload') { location.hash = '#upload'; queueUploads(files); return; }
+      const dest = await upDestPrepare(files); if (dest !== false) queueUploads(files, dest);
     });
   })();
 

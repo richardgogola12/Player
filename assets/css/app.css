@@ -779,3 +779,6 @@ a.crumb:hover { background: color-mix(in srgb, var(--pl-accent) 12%, transparent
 .sel-bar .btn-pill { white-space: nowrap; }
 @media (min-width: 992px) { .sel-bar { left: calc(var(--pl-sidebar-w) + (100vw - var(--pl-sidebar-w)) / 2); } }
 body.sel-open .main { padding-bottom: calc(var(--pl-player-h) + var(--pl-nav-h) + env(safe-area-inset-bottom) + 76px); }
+
+.dz-touch { display: none; }
+@media (hover: none) and (pointer: coarse) { .dz-mouse { display: none; } .dz-touch { display: inline; } }
