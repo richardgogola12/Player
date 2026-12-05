@@ -47,7 +47,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, afterTrack: 'next',
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true },
     vu: 'led', vuColors: 'classic',
@@ -70,8 +70,16 @@
   function savePrefs() {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(S.prefs)); } catch (e) { /* ignore */ }
     clearTimeout(prefsTimer);
-    prefsTimer = setTimeout(() => P.api('prefs_save', { prefs: S.prefs }).catch(() => {}), 800);
+    prefsTimer = setTimeout(() => { prefsTimer = null; P.api('prefs_save', { prefs: S.prefs }).catch(() => {}); }, 800);
   }
+  // neuložené nastavenia odoslať hneď pri zatvorení / obnovení stránky
+  const flushPrefs = () => {
+    if (!prefsTimer) return;
+    clearTimeout(prefsTimer); prefsTimer = null;
+    try { fetch('api.php?action=prefs_save', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.PLAYER_CSRF || '' }, body: JSON.stringify({ prefs: S.prefs }) }); } catch (e) { /* ignore */ }
+  };
+  window.addEventListener('pagehide', flushPrefs);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPrefs(); });
   function getPref(path) { return path.split('.').reduce((o, k) => (o == null ? o : o[k]), S.prefs); }
   function setPref(path, value) {
     const keys = path.split('.'); let o = S.prefs;
@@ -1040,6 +1048,11 @@
   let dlgResolve = null;
   const dlgModal = () => bootstrap.Modal.getOrCreateInstance('#modal-dialog');
   function dialog({ title, text = '', input = null, ok = 'OK', danger = false, html = null, password = false }) {
+    const m = $('#modal-dialog');
+    // predchádzajúci dialóg sa ešte zatvára (animácia) – nový otvoríme až potom, inak by ho Bootstrap ignoroval
+    if (m.style.display === 'block' && !m.classList.contains('show')) {
+      return new Promise(r => m.addEventListener('hidden.bs.modal', r, { once: true })).then(() => dialog({ title, text, input, ok, danger, html, password }));
+    }
     return new Promise(resolve => {
       dlgResolve = resolve;
       $('#dlg-title').textContent = title;
@@ -1521,11 +1534,12 @@
     await reloadPlaylists();
     P.toast(`Playlist „${name}“ vytvorený`);
   });
-  async function newPlaylist() {
-    const name = await promptDlg('Nový playlist', '', 'Vytvoriť');
+  async function newPlaylist(folder = '') {
+    const name = await promptDlg(folder ? 'Nový playlist v zložke' : 'Nový playlist', '', 'Vytvoriť');
     if (!name) return;
     const r = await P.api('playlist_create', { name });
     await reloadPlaylists();
+    if (folder) setItemFolder('p:' + r.id, folder);
     location.hash = '#playlist/' + r.id;
   }
 
@@ -1618,15 +1632,15 @@
     container.addEventListener('pointerdown', (e) => {
       const h = e.target.closest(handle);
       if (!h || !container.contains(h) || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      const el = h.closest(item); if (!el || el.parentElement !== container.querySelector(item).parentElement) return;
-      e.preventDefault();
+      const el = h.closest(item.replace(/^:scope > /, '')); if (!el || ![...container.querySelectorAll(item)].includes(el)) return;
+      e.preventDefault(); e.stopPropagation();
       const parent = el.parentElement;
       const before = [...parent.children];
       let x = e.clientX, y = e.clientY, moved = false;
       el.classList.add('dragging'); document.body.classList.add('is-dragging');
       const scroller = (() => { let n = parent; while (n && n !== document.body) { const st = getComputedStyle(n); if (/(auto|scroll)/.test(st.overflowY) && n.scrollHeight > n.clientHeight) return n; n = n.parentElement; } return null; })();
       const place = () => {
-        for (const s of parent.querySelectorAll(':scope > ' + item)) {
+        for (const s of parent.querySelectorAll(':scope > ' + item.replace(/^:scope > /, ''))) {
           if (s === el) continue;
           const r = s.getBoundingClientRect();
           if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
@@ -1657,12 +1671,200 @@
         el.classList.remove('dragging'); document.body.classList.remove('is-dragging');
         justDragged = true; setTimeout(() => { justDragged = false; }, 50);
         const after = [...parent.children];
-        if (moved && after.some((n, i) => n !== before[i])) onDrop([...parent.querySelectorAll(':scope > ' + item)]);
+        if (moved && after.some((n, i) => n !== before[i])) onDrop([...parent.querySelectorAll(':scope > ' + item.replace(/^:scope > /, ''))]);
       };
       // poslucháče na dokumente – prvok sa počas ťahania presúva v DOM, takže by stratil zachytenie ukazovateľa
       document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
     });
   }
+
+  // ------------------------------------------------------------------ zložky playlistov (strom)
+  /**
+   * Zložky sú uložené v nastaveniach účtu: prefs.folders = [{ id, name, parent }], prefs.inFolder = { 'p:12': 'fxy', 's:<id>': 'fxy' }.
+   * Playlisty aj inteligentné playlisty môžu byť v zložke, zložky v zložkách. Otvorené/zatvorené zložky si pamätá zariadenie.
+   */
+  const folders = () => Array.isArray(S.prefs.folders) ? S.prefs.folders.filter(f => f && f.id) : [];
+  const folderOf = (key) => { const f = (S.prefs.inFolder || {})[key]; return f && folders().some(x => x.id === f) ? f : ''; };
+  const FOLD_OPEN = (() => { try { return new Set(JSON.parse(localStorage.getItem('player.folders.open') || '[]')); } catch (e) { return new Set(); } })();
+  const saveFoldOpen = () => { try { localStorage.setItem('player.folders.open', JSON.stringify([...FOLD_OPEN])); } catch (e) { /* ignore */ } };
+  function folderPath(id) {
+    const out = []; let f = folders().find(x => x.id === id); const seen = new Set();
+    while (f && !seen.has(f.id)) { seen.add(f.id); out.unshift(f); f = folders().find(x => x.id === f.parent); }
+    return out;
+  }
+  /** Obsah zložky ('' = koreň): podzložky, inteligentné playlisty, playlisty. */
+  function folderChildren(id) {
+    const fs = folders().filter(f => (f.parent && folders().some(x => x.id === f.parent) ? f.parent : '') === id).sort((a, b) => a.name.localeCompare(b.name, 'sk'));
+    const sm = smartLists().filter(sp => folderOf('s:' + sp.id) === id);
+    const pls = orderedPlaylists().filter(pl => folderOf('p:' + pl.id) === id);
+    return { fs, sm, pls };
+  }
+  function folderDescendants(id) {
+    const out = [id];
+    for (let i = 0; i < out.length; i++) folders().filter(f => f.parent === out[i]).forEach(f => out.push(f.id));
+    return out;
+  }
+  function folderTracks(id) {
+    const ids = new Set(folderDescendants(id)), seen = new Set(), list = [];
+    const add = (arr) => arr.forEach(t => { if (t && !seen.has(t.id)) { seen.add(t.id); list.push(t); } });
+    const walk = (fid) => {
+      const c = folderChildren(fid);
+      c.fs.forEach(f => walk(f.id));
+      c.sm.forEach(sp => add(smartTracks(sp)));
+      c.pls.forEach(pl => add(pl.tracks.map(T)));
+    };
+    if (ids.size) walk(id);
+    return list;
+  }
+  function folderCount(id) {
+    const ds = new Set(folderDescendants(id));
+    return S.playlists.filter(pl => ds.has(folderOf('p:' + pl.id))).length + smartLists().filter(sp => ds.has(folderOf('s:' + sp.id))).length;
+  }
+  /** Strom ako HTML. mode 'side' = bočný panel, 'page' = stránka Playlisty / zložka. */
+  function treeHtml(rootId, mode, depth = 0) {
+    const c = folderChildren(rootId);
+    const pad = mode === 'side' ? `style="padding-left:${0.75 + depth * 0.9}rem"` : `style="--d:${depth}"`;
+    const cover = (list) => { const t = list.find(x => x && x.cover) || list[0]; return t ? coverUrl(t) : DEFAULT_COVER; };
+    let h = '';
+    c.fs.forEach(f => {
+      const open = FOLD_OPEN.has(f.id), n = folderCount(f.id);
+      if (mode === 'side') {
+        h += `<div class="tree-folder${open ? ' open' : ''}" data-tree-item="f:${esc(f.id)}"><a class="nav-link text-truncate tree-row" data-folder-link="${esc(f.id)}" href="#folder/${esc(f.id)}" ${pad}>
+          <span class="tree-toggle" data-folder-toggle="${esc(f.id)}" role="button" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></span><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i> ${esc(f.name)}<span class="tree-n">${n}</span></a>
+          <div class="tree-children">${open ? treeHtml(f.id, mode, depth + 1) : ''}</div></div>`;
+      } else {
+        h += `<div class="tree-folder${open ? ' open' : ''}" data-tree-item="f:${esc(f.id)}"><div class="tree-row tree-row-folder" ${pad}>
+          <button type="button" class="tree-toggle btn btn-icon btn-sm" data-folder-toggle="${esc(f.id)}" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></button>
+          <span class="tree-ico"><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i></span>
+          <a class="tree-name" href="#folder/${esc(f.id)}"><b>${esc(f.name)}</b><small class="text-body-secondary">${n} ${plural(n, 'playlist', 'playlisty', 'playlistov')}</small></a>
+          <button class="btn btn-icon btn-sm tree-play" data-play-group="folder:${esc(f.id)}" aria-label="Prehrať zložku" title="Prehrať všetko v zložke"><i class="bi bi-play-fill"></i></button>
+          <button class="btn btn-icon btn-sm" data-tree-menu="f:${esc(f.id)}" aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button></div>
+          <div class="tree-children">${open ? treeHtml(f.id, mode, depth + 1) : ''}</div></div>`;
+      }
+    });
+    const leaf = (key, href, icon, name, sub, img, play, linkAttr) => mode === 'side'
+      ? `<a class="nav-link text-truncate tree-row" ${linkAttr} data-tree-item="${key}" href="${href}" ${pad}><span class="tree-toggle"></span><i class="bi ${icon}"></i> ${esc(name)}<span class="pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span></a>`
+      : `<div class="tree-row tree-row-leaf" data-tree-item="${key}" ${pad}><span class="tree-drag pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span>
+          <img class="tree-cover" loading="lazy" src="${esc(img)}" alt=""><a class="tree-name" href="${href}"><b>${icon === 'bi-magic' ? '<i class="bi bi-magic text-primary"></i> ' : ''}${esc(name)}</b><small class="text-body-secondary">${sub}</small></a>
+          <button class="btn btn-icon btn-sm tree-play" data-play-group="${play}" aria-label="Prehrať"><i class="bi bi-play-fill"></i></button>
+          <button class="btn btn-icon btn-sm" data-tree-menu="${key}" aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button></div>`;
+    c.sm.forEach(sp => { const l = mode === 'side' ? [] : smartTracks(sp); h += leaf('s:' + esc(sp.id), '#smart/' + esc(sp.id), 'bi-magic', sp.name, mode === 'side' ? '' : `Inteligentný · ${l.length} ${plural(l.length, 'skladba', 'skladby', 'skladieb')}`, mode === 'side' ? '' : cover(l), 'smart:' + esc(sp.id), `data-smart-link="${esc(sp.id)}"`); });
+    c.pls.forEach(pl => { const l = mode === 'side' ? [] : pl.tracks.map(T).filter(Boolean); h += leaf('p:' + pl.id, '#playlist/' + pl.id, 'bi-music-note-list', pl.name, mode === 'side' ? '' : `${pl.tracks.length} ${plural(pl.tracks.length, 'skladba', 'skladby', 'skladieb')}`, mode === 'side' ? '' : cover(l), 'playlist:' + pl.id, `data-pl-link="${pl.id}"`); });
+    if (!h && mode === 'page' && depth > 0) h = `<div class="tree-empty small text-body-secondary" ${pad}>Prázdna zložka</div>`;
+    return h;
+  }
+  /** Poradie po potiahnutí v rámci jednej úrovne stromu – zmení len poradie presúvaných položiek, ostatné zostanú. */
+  function saveTreeOrder(els) {
+    const keys = els.map(e => e.dataset.treeItem);
+    const pIds = keys.filter(k => k.startsWith('p:')).map(k => +k.slice(2));
+    const sIds = keys.filter(k => k.startsWith('s:')).map(k => k.slice(2));
+    if (pIds.length) {
+      const all = orderedPlaylists().map(x => x.id), set = new Set(pIds); let i = 0;
+      S.prefs.plOrder = all.map(id => set.has(id) ? pIds[i++] : id);
+    }
+    if (sIds.length) {
+      const all = smartLists(), set = new Set(sIds); let i = 0;
+      S.prefs.smart = all.map(sp => set.has(sp.id) ? all.find(x => x.id === sIds[i++]) : sp);
+    }
+    savePrefs();
+  }
+  function bindTree(box) {
+    $$('.tree-children, ' + (box.id === 'side-playlists' ? '#side-playlists' : '.tree-root'), box.parentElement || box).forEach(c => {
+      if (c.querySelector(':scope > [data-tree-item]:not(.tree-folder)')) sortable(c, { item: ':scope > [data-tree-item]:not(.tree-folder)', handle: '[data-drag]', onDrop: (els) => { saveTreeOrder(els); if (box.id === 'side-playlists') { if (['playlists', 'folder'].includes(route.name)) render(); } else renderSidePlaylists(); } });
+    });
+  }
+  async function pickFolder(title, exclude = new Set(), current = '') {
+    const opts = [['__root', (current === '' ? '✓ ' : '') + '— Bez zložky (hlavná úroveň) —']];
+    const walk = (pid, d) => folderChildren(pid).fs.forEach(f => { if (exclude.has(f.id)) return; opts.push([f.id, (current === f.id ? '✓ ' : '') + ' '.repeat(d) + '📁 ' + f.name]); walk(f.id, d + 1); });
+    walk('', 0);
+    opts.push(['__new', '＋ Nová zložka…']);
+    const r = await choose(title, opts);
+    if (!r) return null;
+    if (r === '__root') return '';
+    if (r === '__new') { const id = await newFolder(''); return id || null; }
+    return r;
+  }
+  async function newFolder(parent) {
+    const name = await promptDlg('Nová zložka', '', 'Vytvoriť');
+    if (!name) return '';
+    const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const fs = folders(); fs.push({ id, name: name.slice(0, 80), parent: parent || '' });
+    S.prefs.folders = fs; FOLD_OPEN.add(id); if (parent) FOLD_OPEN.add(parent); saveFoldOpen(); savePrefs();
+    renderSidePlaylists(); if (['playlists', 'folder'].includes(route.name)) render();
+    P.toast('Zložka vytvorená');
+    return id;
+  }
+  function setItemFolder(key, fid) {
+    const m = Object.assign({}, S.prefs.inFolder || {});
+    if (fid) m[key] = fid; else delete m[key];
+    // upratať odkazy na zmazané playlisty
+    Object.keys(m).forEach(k => { if ((k.startsWith('p:') && !S.playlists.some(p => 'p:' + p.id === k)) || (k.startsWith('s:') && !smartLists().some(x => 's:' + x.id === k))) delete m[k]; });
+    S.prefs.inFolder = m; if (fid) { FOLD_OPEN.add(fid); folderPath(fid).forEach(f => FOLD_OPEN.add(f.id)); saveFoldOpen(); }
+    savePrefs(); renderSidePlaylists(); if (['playlists', 'folder'].includes(route.name)) render();
+  }
+  async function moveItem(key) {
+    if (key.startsWith('f:')) {
+      const id = key.slice(2), f = folders().find(x => x.id === id); if (!f) return;
+      const to = await pickFolder(`Presunúť zložku „${f.name}“ do…`, new Set(folderDescendants(id)), f.parent || '');
+      if (to === null) return;
+      S.prefs.folders = folders().map(x => x.id === id ? Object.assign({}, x, { parent: to }) : x);
+      if (to) { FOLD_OPEN.add(to); saveFoldOpen(); }
+      savePrefs(); renderSidePlaylists(); render(); P.toast('Zložka presunutá');
+      return;
+    }
+    const to = await pickFolder('Presunúť do zložky', new Set(), folderOf(key));
+    if (to === null) return;
+    setItemFolder(key, to);
+    P.toast(to ? 'Presunuté do zložky „' + (folders().find(x => x.id === to) || {}).name + '“' : 'Presunuté na hlavnú úroveň');
+  }
+  async function renameFolder(id) {
+    const f = folders().find(x => x.id === id); if (!f) return;
+    const name = await promptDlg('Premenovať zložku', f.name);
+    if (!name) return;
+    S.prefs.folders = folders().map(x => x.id === id ? Object.assign({}, x, { name: name.slice(0, 80) }) : x);
+    savePrefs(); renderSidePlaylists(); render();
+  }
+  async function deleteFolder(id) {
+    const f = folders().find(x => x.id === id); if (!f) return;
+    const parent = f.parent && folders().some(x => x.id === f.parent) ? f.parent : '';
+    if (!await confirmDlg('Zmazať zložku?', `Zložka „${f.name}“ sa zmaže. Playlisty a podzložky v nej sa NEZMAŽÚ – presunú sa ${parent ? 'o úroveň vyššie' : 'na hlavnú úroveň'}.`, 'Zmazať zložku')) return;
+    S.prefs.folders = folders().filter(x => x.id !== id).map(x => x.parent === id ? Object.assign({}, x, { parent }) : x);
+    const m = Object.assign({}, S.prefs.inFolder || {});
+    Object.keys(m).forEach(k => { if (m[k] === id) { if (parent) m[k] = parent; else delete m[k]; } });
+    S.prefs.inFolder = m; savePrefs(); renderSidePlaylists();
+    if (route.name === 'folder' && route.arg === id) location.hash = parent ? '#folder/' + parent : '#playlists'; else render();
+  }
+  async function treeMenu(key) {
+    const kind = key[0], id = key.slice(2);
+    if (kind === 'f') {
+      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
+      if (r === 'open') location.hash = '#folder/' + id;
+      else if (r === 'play') { const l = folderTracks(id); if (l.length) playList(l.map(t => t.id), 0, (folders().find(x => x.id === id) || {}).name); else P.toast('Zložka je prázdna', 'warning'); }
+      else if (r === 'sub') newFolder(id);
+      else if (r === 'new-pl') newPlaylist(id);
+      else if (r === 'rename') renameFolder(id);
+      else if (r === 'move') moveItem(key);
+      else if (r === 'delete') deleteFolder(id);
+      return;
+    }
+    const name = kind === 'p' ? (S.playlists.find(x => x.id === +id) || {}).name : (smartLists().find(x => x.id === id) || {}).name;
+    const r = await choose(name || 'Playlist', [['open', '📂 Otvoriť'], ['move', '↪ Presunúť do zložky'], ...(folderOf(key) ? [['root', '⤴ Vybrať zo zložky']] : [])]);
+    if (r === 'open') location.hash = kind === 'p' ? '#playlist/' + id : '#smart/' + id;
+    else if (r === 'move') moveItem(key);
+    else if (r === 'root') { setItemFolder(key, ''); P.toast('Presunuté na hlavnú úroveň'); }
+  }
+  document.addEventListener('click', (e) => {
+    const tg = e.target.closest('[data-folder-toggle]');
+    if (tg && tg.dataset.folderToggle) {
+      e.preventDefault(); e.stopPropagation();
+      const id = tg.dataset.folderToggle;
+      if (FOLD_OPEN.has(id)) FOLD_OPEN.delete(id); else FOLD_OPEN.add(id);
+      saveFoldOpen(); renderSidePlaylists(); if (['playlists', 'folder'].includes(route.name)) render();
+      return;
+    }
+    const tm = e.target.closest('[data-tree-menu]');
+    if (tm) { e.preventDefault(); e.stopPropagation(); treeMenu(tm.dataset.treeMenu); }
+  }, true);
 
   /** Playlisty v poradí, ktoré si používateľ nastavil potiahnutím. */
   function orderedPlaylists() {
@@ -1769,20 +1971,20 @@
   }
 
   function setActiveNav() {
-    const map = { artist: 'artists', album: 'albums', genre: 'genres', playlist: 'playlists', smart: 'playlists' };
+    const map = { artist: 'artists', album: 'albums', genre: 'genres', playlist: 'playlists', smart: 'playlists', folder: 'playlists' };
     const n = map[route.name] || route.name;
     $$('[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === n));
     $$('#side-playlists [data-pl-link]').forEach(a => a.classList.toggle('active', route.name === 'playlist' && a.dataset.plLink === route.arg));
     $$('#side-playlists [data-smart-link]').forEach(a => a.classList.toggle('active', route.name === 'smart' && a.dataset.smartLink === route.arg));
+    $$('#side-playlists [data-folder-link]').forEach(a => a.classList.toggle('active', route.name === 'folder' && a.dataset.folderLink === route.arg));
   }
 
   function renderSidePlaylists() {
     const box = $('#side-playlists');
     if (!box) return;
-    box.innerHTML = smartLists().map(sp => `<a class="nav-link text-truncate" data-smart-link="${esc(sp.id)}" href="#smart/${esc(sp.id)}"><i class="bi bi-magic"></i> ${esc(sp.name)}</a>`).join('')
-      + (orderedPlaylists().map(p => `<a class="nav-link text-truncate" data-pl-link="${p.id}" href="#playlist/${p.id}"><i class="bi bi-music-note-list"></i> ${esc(p.name)}<span class="pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span></a>`).join('')
-      || (smartLists().length ? '' : '<div class="small text-body-secondary px-3">Zatiaľ žiadne playlisty</div>'));
-    sortable(box, { item: '[data-pl-link]', handle: '[data-drag]', onDrop: (els) => { savePlOrder(els, 'plLink'); if (route.name === 'playlists') render(); } });
+    box.innerHTML = treeHtml('', 'side') || '<div class="small text-body-secondary px-3">Zatiaľ žiadne playlisty</div>';
+    box.classList.add('tree', 'tree-side');
+    bindTree(box);
     setActiveNav();
   }
 
@@ -1896,17 +2098,30 @@
       viewTitle = 'Playlisty';
       const sps = smartLists();
       view.innerHTML = headerHtml({ title: 'Playlisty', sub: `${S.playlists.length} ${plural(S.playlists.length, 'playlist', 'playlisty', 'playlistov')}${sps.length ? ` · ${sps.length} ${plural(sps.length, 'inteligentný', 'inteligentné', 'inteligentných')}` : ''}`,
-        actions: '<button class="btn btn-primary btn-pill" data-action="new-playlist"><i class="bi bi-plus-lg"></i> Nový playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="new-smart"><i class="bi bi-magic"></i> Inteligentný playlist</button>' })
-        + (sps.length ? '<h2 class="section-title"><i class="bi bi-magic"></i> Inteligentné playlisty</h2><p class="small text-body-secondary">Plnia sa samé podľa pravidiel – napr. najhranejšie, nepočúvané, nedávno pridané.</p>' + gridHtml(sps.map(sp => {
-          const list = smartTracks(sp); const first = list.find(t => t.cover) || list[0];
-          return { href: '#smart/' + sp.id, img: first ? coverUrl(first) : DEFAULT_COVER, title: sp.name, sub: `${list.length} ${plural(list.length, 'skladba', 'skladby', 'skladieb')}`, play: 'smart:' + sp.id };
-        })) + '<h2 class="section-title">Moje playlisty</h2>' : '')
-        + (S.playlists.length ? gridHtml(orderedPlaylists().map(p => {
-          const first = p.tracks.map(T).find(t => t && t.cover) || T(p.tracks[0]);
-          return { href: '#playlist/' + p.id, img: first ? coverUrl(first) : DEFAULT_COVER, title: p.name, sub: `${p.tracks.length} ${plural(p.tracks.length, 'skladba', 'skladby', 'skladieb')}`, play: 'playlist:' + p.id, drag: p.id };
-        })) : '<div class="empty"><i class="bi bi-collection-play"></i><p>Vytvorte si prvý playlist.</p></div>');
-      const grid = $('.card-grid', view);
-      if (grid) sortable(grid, { item: '.media-card', handle: '[data-drag]', onDrop: (els) => { savePlOrder(els, 'dragId'); renderSidePlaylists(); } });
+        actions: '<button class="btn btn-primary btn-pill" data-action="new-playlist"><i class="bi bi-plus-lg"></i> Nový playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="new-smart"><i class="bi bi-magic"></i> Inteligentný playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="folder-new" data-id=""><i class="bi bi-folder-plus"></i> Nová zložka</button>' })
+        + (S.playlists.length || sps.length || folders().length ? `<div class="tree tree-page tree-root">${treeHtml('', 'page')}</div>
+          <p class="small text-body-secondary mt-3"><i class="bi bi-info-circle"></i> Playlist presuniete do zložky cez <i class="bi bi-three-dots-vertical"></i>. Poradie zmeníte potiahnutím za <i class="bi bi-grip-vertical"></i>.</p>`
+          : '<div class="empty"><i class="bi bi-collection-play"></i><p>Vytvorte si prvý playlist.</p></div>');
+      bindTree(view);
+    },
+    folder(view, id) {
+      const f = folders().find(x => x.id === id);
+      if (!f) { view.innerHTML = '<div class="empty">Zložka neexistuje.</div>'; return; }
+      const list = folderTracks(id), n = folderCount(id);
+      viewTitle = f.name; currentList = list;
+      FOLD_OPEN.add(id);
+      const crumbs = [`<a href="#playlists">Playlisty</a>`, ...folderPath(id).slice(0, -1).map(x => `<a href="#folder/${esc(x.id)}">${esc(x.name)}</a>`)].join(' <i class="bi bi-chevron-right small"></i> ');
+      const first = list.find(t => t.cover);
+      view.innerHTML = headerHtml({ kicker: 'Zložka', title: f.name, cover: first ? coverUrl(first) : null,
+        sub: `${crumbs} · ${n} ${plural(n, 'playlist', 'playlisty', 'playlistov')} · ${summary(list)}`,
+        actions: (list.length ? `<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať všetko</button>
+          <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>` : '')
+          + `<button class="btn btn-outline-secondary btn-pill" data-action="folder-new-pl" data-id="${esc(id)}"><i class="bi bi-plus-lg"></i> Playlist</button>
+          <button class="btn btn-outline-secondary btn-pill" data-action="folder-new" data-id="${esc(id)}"><i class="bi bi-folder-plus"></i> Podzložka</button>
+          <button class="btn btn-outline-secondary btn-pill" data-tree-menu="f:${esc(id)}" aria-label="Možnosti zložky"><i class="bi bi-three-dots"></i></button>` })
+        + (n || folderChildren(id).fs.length ? `<div class="tree tree-page tree-root">${treeHtml(id, 'page')}</div>`
+          : '<div class="empty"><i class="bi bi-folder2-open"></i><p>Zložka je prázdna. Vytvorte v nej playlist alebo doň presuňte existujúci cez <i class="bi bi-three-dots-vertical"></i> na stránke Playlisty.</p></div>');
+      bindTree(view);
     },
     smart(view, id) {
       const sp = smartLists().find(x => x.id === id);
@@ -1918,6 +2133,7 @@
         actions: (list.length ? playBtns() : '') + `<button class="btn btn-outline-secondary btn-pill" data-action="smart-edit" data-id="${esc(sp.id)}"><i class="bi bi-sliders"></i> Pravidlá</button>
           ${sp.sort === 'random' ? `<button class="btn btn-outline-secondary btn-pill" data-action="smart-reshuffle" data-id="${esc(sp.id)}" title="Nový náhodný výber"><i class="bi bi-shuffle"></i></button>` : ''}
           <button class="btn btn-outline-secondary btn-pill" data-action="smart-freeze" data-id="${esc(sp.id)}" title="Uložiť aktuálny výber ako bežný playlist"><i class="bi bi-snow"></i> Uložiť ako playlist</button>
+          <button class="btn btn-outline-secondary btn-pill" data-action="pl-move" data-key="s:${esc(sp.id)}" title="Presunúť do zložky"><i class="bi bi-folder-symlink"></i></button>
           <button class="btn btn-outline-danger btn-pill" data-action="smart-delete" data-id="${esc(sp.id)}" aria-label="Zmazať"><i class="bi bi-trash"></i></button>` })
         + '<div id="list"></div>';
       trackList($('#list', view), list, { context: sp.name, empty: '<div class="empty"><i class="bi bi-magic"></i><p>Pravidlám zatiaľ nezodpovedá žiadna skladba.</p></div>' });
@@ -1933,6 +2149,7 @@
           <ul class="dropdown-menu shadow"><li><button class="dropdown-item" data-action="pl-rename" data-id="${pl.id}"><i class="bi bi-pencil"></i> Premenovať</button></li>
           <li><button class="dropdown-item" data-action="pl-queue" data-id="${pl.id}"><i class="bi bi-list-ol"></i> Pridať do fronty</button></li>
           <li><button class="dropdown-item" data-action="pl-share" data-id="${pl.id}"><i class="bi bi-share"></i> Zdieľať odkazom</button></li>
+          <li><button class="dropdown-item" data-action="pl-move" data-key="p:${pl.id}"><i class="bi bi-folder-symlink"></i> Presunúť do zložky</button></li>
           <li><button class="dropdown-item text-danger" data-action="pl-delete" data-id="${pl.id}"><i class="bi bi-trash"></i> Zmazať playlist</button></li></ul></div>` })
         + '<div id="list"></div>';
       trackList($('#list', view), list, {
@@ -2126,6 +2343,7 @@
     if (type === 'album') { const a = albums().find(x => x.key === val); return [a ? a.tracks : [], a ? a.name : '']; }
     if (type === 'genre') return [sortTracks(S.tracks.filter(t => norm(t.genre) === norm(val)), 'artist'), val];
     if (type === 'playlist') { const p = S.playlists.find(x => x.id === +val); return [p ? p.tracks.map(T).filter(Boolean) : [], p ? p.name : '']; }
+    if (type === 'folder') { const f = folders().find(x => x.id === val); return [f ? folderTracks(val) : [], f ? f.name : '']; }
     if (type === 'smart') { const sp = smartLists().find(x => x.id === val); return [sp ? smartTracks(sp) : [], sp ? sp.name : '']; }
     return [[], ''];
   }
@@ -3262,7 +3480,10 @@
         case 'zip-library': downloadZip({ scope: 'library' }); break;
         case 'zip-list': downloadZip(route.name === 'playlist' ? { scope: 'playlist', id: route.arg } : route.name === 'library' && !$('#search').value.trim() ? { scope: 'library' } : { scope: 'ids', ids: visibleTrackIds().join(','), name: viewTitle }); break;
         case 'album-cover': bulkEdit(currentList.slice(), { search: true }); break;
-        case 'new-playlist': newPlaylist(); break;
+        case 'new-playlist': newPlaylist(route.name === 'folder' ? route.arg : ''); break;
+        case 'folder-new': newFolder(a.dataset.id || ''); break;
+        case 'folder-new-pl': newPlaylist(a.dataset.id || ''); break;
+        case 'pl-move': moveItem(a.dataset.key); break;
         case 'pl-rename': {
           const pl = S.playlists.find(p => p.id === +a.dataset.id);
           const name = await promptDlg('Premenovať playlist', pl.name);
