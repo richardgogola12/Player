@@ -1785,6 +1785,7 @@
     if (to) { FOLD_OPEN.add(to); saveFoldOpen(); }
     savePlTree(pl.id, t2); render();
     P.toast(to ? 'Presunuté do zložky „' + (t2.f.find(x => x.id === to) || {}).name + '“' : 'Presunuté mimo zložiek');
+    return true;
   }
   async function plFolderMenu(pl, fid) {
     const tree = plTree(pl.id), f = tree.f.find(x => x.id === fid); if (!f) return;
@@ -2025,6 +2026,106 @@
     S.prefs.inFolder = m; if (fid) { FOLD_OPEN.add(fid); folderPath(fid).forEach(f => FOLD_OPEN.add(f.id)); saveFoldOpen(); }
     savePrefs(); renderSidePlaylists(); if (['playlists', 'folder'].includes(route.name)) render();
   }
+
+  /* ---------- režim výberu (aj na mobile): označiť viac položiek a presunúť do zložky ---------- */
+  const SEL = { on: false, kind: '', at: '', keys: new Set() };
+  const selRouteKey = () => route.name + '/' + (route.arg || '');
+  const selRowKey = (el) => {
+    const tr = el.closest('.track-row'); if (tr) return 't:' + tr.dataset.id;
+    const lf = el.closest('.tree-page .tree-row-leaf[data-tree-item]'); if (lf) return lf.dataset.treeItem;
+    const fr = el.closest('.tree-page .tree-row-folder'); if (fr) return fr.parentElement.dataset.treeItem;
+    return null;
+  };
+  const selRows = () => $$('#view .track-row, #view .tree-page .tree-row-leaf[data-tree-item], #view .tree-page .tree-row-folder');
+  function selBar() {
+    let b = $('#sel-bar');
+    if (!b) {
+      document.body.insertAdjacentHTML('beforeend', `<div id="sel-bar" class="sel-bar d-none" role="toolbar" aria-label="Výber">
+        <button type="button" class="btn btn-icon" data-sel="x" aria-label="Zrušiť výber"><i class="bi bi-x-lg"></i></button>
+        <span class="sel-n"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-sel="all">Všetko</button>
+        <button type="button" class="btn btn-sm btn-primary btn-pill" data-sel="move"><i class="bi bi-folder-symlink"></i> Do zložky</button></div>`);
+      b = $('#sel-bar');
+      b.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-sel]'); if (!a) return;
+        if (a.dataset.sel === 'x') selExit();
+        else if (a.dataset.sel === 'all') { const ks = selRows().map(selRowKey).filter(Boolean); const all = ks.every(k => SEL.keys.has(k)); ks.forEach(k => all ? SEL.keys.delete(k) : SEL.keys.add(k)); selApply(); }
+        else if (a.dataset.sel === 'move') selMove();
+      });
+    }
+    return b;
+  }
+  function selStart(firstKey) {
+    SEL.on = true; SEL.kind = route.name === 'playlist' ? 'tracks' : 'items'; SEL.at = selRouteKey(); SEL.keys = new Set();
+    if (firstKey) SEL.keys.add(firstKey);
+    selApply();
+  }
+  function selExit() {
+    SEL.on = false; SEL.keys = new Set();
+    $('#view').classList.remove('sel-mode'); $$('#view .selected').forEach(r => r.classList.remove('selected'));
+    const b = $('#sel-bar'); if (b) b.classList.add('d-none');
+    document.body.classList.remove('sel-open');
+  }
+  function selApply() {
+    if (!SEL.on) return;
+    if (SEL.at !== selRouteKey() || $('#search').value.trim()) { selExit(); return; }
+    $('#view').classList.add('sel-mode'); document.body.classList.add('sel-open');
+    selRows().forEach(r => r.classList.toggle('selected', SEL.keys.has(selRowKey(r))));
+    const b = selBar(), n = SEL.keys.size;
+    b.classList.remove('d-none');
+    $('.sel-n', b).textContent = n ? `Vybrané: ${n}` : (SEL.kind === 'tracks' ? 'Ťuknite na skladby' : 'Ťuknite na playlisty');
+    $('[data-sel="move"]', b).disabled = !n;
+  }
+  async function selMove() {
+    const keys = [...SEL.keys]; if (!keys.length) return;
+    if (SEL.kind === 'tracks') {
+      const pl = S.playlists.find(p => p.id === +route.arg); if (!pl) return;
+      const ids = keys.map(k => +k.slice(2)).filter(id => pl.tracks.includes(id));
+      if (ids.length && await plMoveTracks(pl, ids)) selExit();
+      return;
+    }
+    const fKeys = keys.filter(k => k.startsWith('f:')), items = keys.filter(k => !k.startsWith('f:'));
+    const excl = new Set(); fKeys.forEach(k => folderDescendants(k.slice(2)).forEach(id => excl.add(id)));
+    const to = await pickFolder(keys.length === 1 ? 'Presunúť do zložky' : `Presunúť ${keys.length} ${plural(keys.length, 'položku', 'položky', 'položiek')} do zložky`, excl);
+    if (to === null) return;
+    if (fKeys.length) {
+      const ids = new Set(fKeys.map(k => k.slice(2)));
+      S.prefs.folders = folders().map(x => ids.has(x.id) && x.id !== to ? Object.assign({}, x, { parent: to }) : x);
+    }
+    const m = Object.assign({}, S.prefs.inFolder || {});
+    items.forEach(k => { if (to) m[k] = to; else delete m[k]; });
+    S.prefs.inFolder = m;
+    if (to) { FOLD_OPEN.add(to); folderPath(to).forEach(f => FOLD_OPEN.add(f.id)); saveFoldOpen(); }
+    savePrefs(); selExit(); renderSidePlaylists(); render();
+    P.toast(to ? `Presunuté do zložky „${(folders().find(f => f.id === to) || {}).name}“` : 'Presunuté na hlavnú úroveň');
+  }
+  (function selBind() {
+    const view = $('#view');
+    let lp = null, swallow = false;
+    view.addEventListener('click', (e) => {
+      if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); return; }
+      if (!SEL.on) return;
+      if (e.target.closest('.tree-toggle, [data-plf-toggle], .view-header, .crumbs')) return;
+      const k = selRowKey(e.target); if (!k) return;
+      if (SEL.kind === 'tracks' ? !k.startsWith('t:') : k.startsWith('t:')) return;
+      e.preventDefault(); e.stopPropagation();
+      SEL.keys.has(k) ? SEL.keys.delete(k) : SEL.keys.add(k);
+      selApply();
+    }, true);
+    // dlhé podržanie prsta na riadku zapne výber
+    const cancel = () => { if (lp) { clearTimeout(lp.t); lp = null; } };
+    view.addEventListener('pointerdown', (e) => {
+      if (SEL.on || e.pointerType === 'mouse' || !['playlist', 'playlists', 'folder'].includes(route.name)) return;
+      if (e.target.closest('[data-drag], button, .tree-toggle, [data-plf-toggle]')) return;
+      const k = selRowKey(e.target); if (!k || (route.name === 'playlist') !== k.startsWith('t:')) return;
+      lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { lp = null; swallow = true; setTimeout(() => { swallow = false; }, 900); if (navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* */ } selStart(k); }, 550) };
+    });
+    view.addEventListener('pointermove', (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) cancel(); });
+    ['pointerup', 'pointercancel', 'scroll'].forEach(ev => view.addEventListener(ev, cancel));
+    window.addEventListener('scroll', cancel, { passive: true });
+    view.addEventListener('contextmenu', (e) => { if (SEL.on && selRowKey(e.target)) e.preventDefault(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && SEL.on && !document.querySelector('.modal.show')) selExit(); });
+  })();
   async function moveItem(key) {
     if (key.startsWith('f:')) {
       const id = key.slice(2), f = folders().find(x => x.id === id); if (!f) return;
@@ -2221,11 +2322,12 @@
     $('.main').classList.toggle('on-visualizer', route.name === 'visualizer');
     $('.main').classList.toggle('note-route', !!searching || DOCK_ROUTES.includes(route.name) || !!(S.prefs.an.pin && S.prefs.an.list && route.name !== 'visualizer'));
     if (window.PlayerAudio) window.PlayerAudio.kick();
-    if (searching) { renderSearch(view, q); setActiveNav(); updateOfflineBtns(); return; }
+    if (searching) { if (SEL.on) selExit(); renderSearch(view, q); setActiveNav(); updateOfflineBtns(); return; }
     const fn = VIEWS[route.name] || VIEWS.library;
     fn(view, route.arg);
     setActiveNav();
     updateOfflineBtns();
+    if (SEL.on) selApply();
   }
 
   const libEmpty = `<div class="empty"><i class="bi bi-music-note-beamed"></i><h2 class="h5">Vaša knižnica je prázdna</h2>
@@ -2321,9 +2423,9 @@
       viewTitle = 'Playlisty';
       const sps = smartLists();
       view.innerHTML = headerHtml({ title: 'Playlisty', sub: `${S.playlists.length} ${plural(S.playlists.length, 'playlist', 'playlisty', 'playlistov')}${sps.length ? ` · ${sps.length} ${plural(sps.length, 'inteligentný', 'inteligentné', 'inteligentných')}` : ''}`,
-        actions: '<button class="btn btn-primary btn-pill" data-action="new-playlist"><i class="bi bi-plus-lg"></i> Nový playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="new-smart"><i class="bi bi-magic"></i> Inteligentný playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="folder-new" data-id=""><i class="bi bi-folder-plus"></i> Nová zložka</button>' })
+        actions: '<button class="btn btn-primary btn-pill" data-action="new-playlist"><i class="bi bi-plus-lg"></i> Nový playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="new-smart"><i class="bi bi-magic"></i> Inteligentný playlist</button> <button class="btn btn-outline-primary btn-pill" data-action="folder-new" data-id=""><i class="bi bi-folder-plus"></i> Nová zložka</button>' + (S.playlists.length || sps.length ? ' <button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : '') })
         + (S.playlists.length || sps.length || folders().length ? `<div class="tree tree-page tree-root">${treeHtml('', 'page')}</div>
-          <p class="small text-body-secondary mt-3"><i class="bi bi-info-circle"></i> Playlist presuniete do zložky cez <i class="bi bi-three-dots-vertical"></i>. Poradie zmeníte potiahnutím za <i class="bi bi-grip-vertical"></i>.</p>`
+          <p class="small text-body-secondary mt-3"><i class="bi bi-info-circle"></i> Playlisty presuniete do zložky cez <i class="bi bi-check2-square"></i> Vybrať (na mobile aj podržaním prsta na playliste) alebo cez <i class="bi bi-three-dots-vertical"></i>. Poradie zmeníte potiahnutím za <i class="bi bi-grip-vertical"></i>.</p>`
           : '<div class="empty"><i class="bi bi-collection-play"></i><p>Vytvorte si prvý playlist.</p></div>');
       bindTree(view);
     },
@@ -2341,6 +2443,7 @@
           <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i> Náhodne</button>` : '')
           + `<button class="btn btn-outline-secondary btn-pill" data-action="folder-new-pl" data-id="${esc(id)}"><i class="bi bi-plus-lg"></i> Playlist</button>
           <button class="btn btn-outline-secondary btn-pill" data-action="folder-new" data-id="${esc(id)}"><i class="bi bi-folder-plus"></i> Podzložka</button>
+          ${n || folderChildren(id).fs.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
           <button class="btn btn-outline-secondary btn-pill" data-tree-menu="f:${esc(id)}" aria-label="Možnosti zložky"><i class="bi bi-three-dots"></i></button>` })
         + (n || folderChildren(id).fs.length ? `<div class="tree tree-page tree-root">${treeHtml(id, 'page')}</div>`
           : '<div class="empty"><i class="bi bi-folder2-open"></i><p>Zložka je prázdna. Vytvorte v nej playlist alebo doň presuňte existujúci cez <i class="bi bi-three-dots-vertical"></i> na stránke Playlisty.</p></div>');
@@ -2371,6 +2474,7 @@
       const plCrumbs = plf ? `<nav class="crumbs" aria-label="Cesta"><a class="crumb" href="#playlists"><i class="bi bi-collection-play"></i> Playlisty</a>${folderPath(plf).map(x => `<i class="bi bi-chevron-right crumb-sep"></i><a class="crumb" href="#folder/${esc(x.id)}"><i class="bi bi-folder2"></i> ${esc(x.name)}</a>`).join('')}</nav><div class="mt-1">` : '';
       view.innerHTML = headerHtml({ kicker: 'Playlist', title: pl.name, sub: plCrumbs + summary(list) + (plf ? '</div>' : ''), cover: first ? coverUrl(first) : DEFAULT_COVER,
         actions: (list.length ? playBtns() : '') + `<button class="btn btn-outline-secondary btn-pill" data-action="plf-new" data-id="${pl.id}" title="Nová zložka na skladby v tomto playliste"><i class="bi bi-folder-plus"></i><span class="d-none d-sm-inline"> Zložka</span></button>
+          ${list.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
           <div class="dropdown d-inline-block"><button class="btn btn-outline-secondary btn-pill" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots"></i></button>
           <ul class="dropdown-menu shadow"><li><button class="dropdown-item" data-action="pl-rename" data-id="${pl.id}"><i class="bi bi-pencil"></i> Premenovať</button></li>
           <li><button class="dropdown-item" data-action="pl-queue" data-id="${pl.id}"><i class="bi bi-list-ol"></i> Pridať do fronty</button></li>
@@ -3821,6 +3925,7 @@
         case 'plf-new': { const pl = S.playlists.find(p => p.id === +a.dataset.id); if (pl) plNewFolder(pl, ''); break; }
         case 'folder-new-pl': newPlaylist(a.dataset.id || ''); break;
         case 'pl-move': moveItem(a.dataset.key); break;
+        case 'sel-start': SEL.on ? selExit() : selStart(); break;
         case 'pl-rename': {
           const pl = S.playlists.find(p => p.id === +a.dataset.id);
           const name = await promptDlg('Premenovať playlist', pl.name);
