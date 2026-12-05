@@ -1845,6 +1845,7 @@
         const dur = pl.tracks.filter(tid => T(tid) && ds.has(plFolderOfTrack(tree, tid))).reduce((a, tid) => a + (T(tid).duration || 0), 0);
         const wrap = document.createElement('div');
         wrap.className = 'plf' + (open ? ' open' : '');
+        wrap.dataset.plfId = f.id;
         wrap.style.setProperty('--d', depth);
         wrap.innerHTML = `<div class="plf-head"><button type="button" class="tree-toggle btn btn-icon btn-sm" data-plf-toggle="${esc(f.id)}" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></button>
           <span class="plf-ico" data-plf-toggle="${esc(f.id)}"><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i></span>
@@ -3204,21 +3205,129 @@
   (() => {
     const ov = $('#drop-overlay'); let depth = 0;
     const isFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+    const label = $('div > div', ov);
+    let hl = null;
+    const mark = (el) => { if (hl === el) return; if (hl) hl.classList.remove('drop-target'); hl = el; if (el) el.classList.add('drop-target'); };
     document.addEventListener('dragenter', (e) => { if (!isFiles(e)) return; e.preventDefault(); depth++; ov.classList.add('show'); });
-    document.addEventListener('dragover', (e) => { if (isFiles(e)) e.preventDefault(); });
-    document.addEventListener('dragleave', (e) => { if (!isFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) ov.classList.remove('show'); });
+    document.addEventListener('dragover', (e) => {
+      if (!isFiles(e)) return;
+      e.preventDefault();
+      const tg = dropTarget(e.target);
+      mark(tg ? tg.el : null);
+      label.textContent = tg ? tg.label : 'Pustite súbory alebo priečinky na nahratie';
+      ov.classList.toggle('targeted', !!tg);
+    });
+    document.addEventListener('dragleave', (e) => { if (!isFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) { ov.classList.remove('show'); mark(null); } });
     document.addEventListener('drop', async (e) => {
-      if (!isFiles(e) || e.target.closest('#note-editor')) { ov.classList.remove('show'); depth = 0; return; }
-      e.preventDefault(); depth = 0; ov.classList.remove('show');
+      if (!isFiles(e) || e.target.closest('#note-editor')) { ov.classList.remove('show'); depth = 0; mark(null); return; }
+      e.preventDefault(); depth = 0; ov.classList.remove('show'); mark(null);
+      const tg = dropTarget(e.target);
       const files = await filesFromDrop(e.dataTransfer);
+      if (tg) {
+        const dest = Object.assign({}, tg.dest);
+        if (dest.kind === 'grp' && files.some(f => !f.path)) {
+          const name = await promptDlg('Názov playlistu pre voľné súbory', 'Nahraté ' + new Date().toLocaleDateString('sk-SK'), 'Nahrať');
+          if (!name) return;
+          dest.looseName = name;
+        }
+        const n = queueUploads(files, dest);
+        if (n) P.toast(`Nahrávam ${n} ${plural(n, 'skladbu', 'skladby', 'skladieb')} → ${tg.short}. Priebeh vidíte v „Nahrať hudbu“.`, 'secondary', 5000);
+        return;
+      }
       if (route.name !== 'upload') location.hash = '#upload';
       queueUploads(files);
     });
   })();
 
+  // ------------------------------------------------------------------ nahratie pretiahnutím priamo do playlistu / zložky
+  /**
+   * Kam sa pustili súbory:
+   *  - playlist (stránka playlistu, playlist v strome / v ľavom menu) → skladby sa pridajú do playlistu, podpriečinky = zložky v playliste;
+   *    pustené na zložku v playliste → do tej zložky.
+   *  - zložka playlistov (stránka zložky, zložka v strome / menu, stránka Playlisty) → posledný priečinok = playlist, priečinky nad ním = zložky.
+   * Existujúce zložky a playlisty s rovnakým názvom sa použijú, nové sa vytvoria.
+   */
+  function dropTarget(el) {
+    if (!el || !el.closest) return null;
+    if (el.closest('#modal-dialog, #modal-notes, #note-editor, .drop-zone')) return null;
+    const plName = (id) => (S.playlists.find(p => p.id === +id) || {}).name || 'playlist';
+    const fName = (id) => (folders().find(f => f.id === id) || {}).name || 'zložka';
+    const leaf = el.closest('[data-tree-item^="p:"], [data-pl-link]');
+    if (leaf) { const id = +(leaf.dataset.plLink || leaf.dataset.treeItem.slice(2)); return { el: leaf, dest: { kind: 'pl', plId: id, base: '' }, label: `Pustite do playlistu „${plName(id)}“`, short: `playlist „${plName(id)}“` }; }
+    const fol = el.closest('[data-tree-item^="f:"], [data-folder-link]');
+    if (fol) {
+      const id = fol.dataset.folderLink || fol.dataset.treeItem.slice(2), row = fol.querySelector(':scope > .tree-row') || fol;
+      return { el: row, dest: { kind: 'grp', fid: id }, label: `Pustite do zložky „${fName(id)}“ – priečinky sa stanú playlistami`, short: `zložka „${fName(id)}“` };
+    }
+    if (!el.closest('#view')) return null;
+    if (route.name === 'playlist') {
+      const pl = S.playlists.find(p => p.id === +route.arg); if (!pl) return null;
+      const pf = el.closest('[data-plf-id]');
+      if (pf) { const fn = (plTree(pl.id).f.find(x => x.id === pf.dataset.plfId) || {}).name; return { el: $('.plf-head', pf), dest: { kind: 'pl', plId: pl.id, base: pf.dataset.plfId }, label: `Pustite do zložky „${fn}“ v playliste „${pl.name}“`, short: `„${pl.name} › ${fn}“` }; }
+      return { el: $('#view'), dest: { kind: 'pl', plId: pl.id, base: '' }, label: `Pustite do playlistu „${pl.name}“ – podpriečinky sa stanú zložkami`, short: `playlist „${pl.name}“` };
+    }
+    if (route.name === 'folder' && folders().some(f => f.id === route.arg)) return { el: $('#view'), dest: { kind: 'grp', fid: route.arg }, label: `Pustite do zložky „${fName(route.arg)}“ – priečinky sa stanú playlistami`, short: `zložka „${fName(route.arg)}“` };
+    if (route.name === 'playlists') return { el: $('#view'), dest: { kind: 'grp', fid: '' }, label: 'Pustite sem – každý priečinok sa stane playlistom, nadradené priečinky zložkami', short: 'Playlisty' };
+    return null;
+  }
+  const nm = (x) => norm(String(x || '')).trim();
+  /** Zložka playlistov podľa cesty názvov (existujúca alebo nová). */
+  function ensureGroupFolder(parent, names) {
+    let cur = parent || '';
+    for (const n of names) {
+      let f = folders().find(x => (x.parent || '') === cur && nm(x.name) === nm(n));
+      if (!f) { f = { id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: n.slice(0, 80), parent: cur }; S.prefs.folders = folders().concat([f]); FOLD_OPEN.add(f.id); }
+      cur = f.id;
+    }
+    saveFoldOpen();
+    return cur;
+  }
+  /** Zložka vnútri playlistu podľa cesty názvov. */
+  function ensurePlFolder(plId, parent, names) {
+    const tree = plTree(plId);
+    let cur = parent || '';
+    for (const n of names) {
+      let f = tree.f.find(x => (x.parent || '') === cur && nm(x.name) === nm(n));
+      if (!f) { f = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: n.slice(0, 80), parent: cur }; tree.f.push(f); }
+      cur = f.id;
+    }
+    return { tree, fid: cur };
+  }
+  let placeChain = Promise.resolve();
+  window.PlayerUpload = { queue: (files, dest) => queueUploads(files, dest), target: (el) => { const t = dropTarget(el); return t && t.dest; } };
+  async function placeUploaded(item, tid) {
+    const d = item.dest; if (!d) return;
+    let segs = (item.path || '').split('/').map(x => x.trim()).filter(Boolean);
+    let plId = d.plId;
+    if (d.kind === 'grp') {
+      const plNameWanted = segs.length ? segs[segs.length - 1] : (d.looseName || 'Nahraté');
+      const fid = ensureGroupFolder(d.fid, segs.slice(0, -1));
+      let pl = S.playlists.find(p => nm(p.name) === nm(plNameWanted) && folderOf('p:' + p.id) === fid);
+      if (!pl) {
+        const r = await P.api('playlist_create', { name: plNameWanted.slice(0, 120) }, { noQueue: true });
+        pl = { id: r.id, name: plNameWanted.slice(0, 120), tracks: [] };
+        S.playlists.push(pl);
+        const m = Object.assign({}, S.prefs.inFolder || {}); if (fid) m['p:' + pl.id] = fid; S.prefs.inFolder = m;
+      }
+      plId = pl.id; segs = [];
+      savePrefs();
+    }
+    const pl = S.playlists.find(p => p.id === plId); if (!pl) return;
+    await P.api('playlist_add', { id: plId, track_ids: [tid] }, { noQueue: true });
+    pl.tracks.push(tid);
+    if (d.kind === 'pl' && segs.length && nm(segs[0]) === nm(pl.name)) segs = segs.slice(1); // pustený priečinok s menom playlistu
+    if (segs.length || d.base) {
+      const { tree, fid } = ensurePlFolder(plId, d.base, segs);
+      if (fid) tree.of[tid] = fid;
+      savePlTree(plId, tree);
+    }
+    if ((route.name === 'playlist' && +route.arg === plId) || ['playlists', 'folder'].includes(route.name)) { clearTimeout(placeUploaded.t); placeUploaded.t = setTimeout(() => { renderSidePlaylists(); render(); }, 300); }
+  }
+
   const uploads = [];
   let uploadsRunning = 0;
-  function queueUploads(files) {
+  function queueUploads(files, dest = null) {
+    let added = 0;
     const exts = Object.keys(S.formats);
     let skipped = 0;
     // texty .lrc s rovnakým názvom ako skladba sa nahrajú spolu so skladbou
@@ -3229,7 +3338,8 @@
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       if (ext === 'lrc' && lrcs.size) return;
       if (!exts.includes(ext)) { skipped++; return; }
-      const item = { file: f, path: path || '', ext, status: 'čaká', progress: 0, error: null, warn: null, lrc: lrcs.get(base(f, path)) || null };
+      const item = { file: f, path: path || '', ext, status: 'čaká', progress: 0, error: null, warn: null, lrc: lrcs.get(base(f, path)) || null, dest };
+      added++;
       if (f.size > S.maxUpload) { item.status = 'chyba'; item.error = 'Príliš veľký súbor (' + fmtBytes(f.size) + ')'; }
       else if (!S.formats[ext].native && !S.ffmpeg) item.warn = 'Tento formát prehliadač možno neprehrá.';
       uploads.push(item);
@@ -3237,6 +3347,7 @@
     if (skipped) P.toast(`Preskočené súbory, ktoré nie sú hudba: ${skipped}`, 'secondary');
     drawUploads();
     pumpUploads();
+    return added;
   }
   function drawUploads() {
     const box = $('#upload-list'); if (!box) return;
@@ -3255,7 +3366,13 @@
       const item = uploads.find(u => u.status === 'čaká');
       if (!item) break;
       uploadsRunning++;
-      uploadOne(item).finally(() => { uploadsRunning--; drawUploads(); pumpUploads(); if (!uploads.some(u => u.status === 'čaká' || u.status === 'nahráva sa')) render(); });
+      uploadOne(item).finally(async () => {
+        uploadsRunning--; drawUploads(); pumpUploads();
+        if (!uploads.some(u => ['čaká', 'nahráva sa', 'čítam tagy'].includes(u.status))) {
+          if (item.dest) { await placeChain; await reloadPlaylists().catch(() => {}); const ok = uploads.filter(u => u.dest && u.status === 'hotovo').length; if (ok) P.toast(`Hotovo – nahrané a zaradené: ${ok}`, 'success'); }
+          render();
+        }
+      });
     }
   }
   function readTags(file) {
@@ -3311,6 +3428,11 @@
       S.tracks.push(res.track); S.byId.set(res.track.id, res.track);
       if (S.prefs.rg) RG.enqueue(res.track.id);
       item.status = 'hotovo'; item.progress = 100; item.title = (res.track.artist ? res.track.artist + ' – ' : '') + res.track.title;
+      if (item.dest) {
+        const tid = res.track.id;
+        placeChain = placeChain.then(() => placeUploaded(item, tid)).catch(err => { item.warn = 'Nahrané, ale nepridané do playlistu: ' + err.message; });
+        await placeChain;
+      }
     } catch (e) {
       item.status = 'chyba'; item.error = e.message;
     }
