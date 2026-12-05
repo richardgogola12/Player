@@ -2210,7 +2210,7 @@
   let npShowNote = true;
   let dockNoteCollapsed = false;
   try { dockNoteCollapsed = localStorage.getItem('player.dockNote') === '0'; } catch (e) { /* ignore */ }
-  const NOTE_UI = { tab: 'cur', manual: false, trackId: 0, nearEnd: false };
+  const NOTE_UI = { tab: 'cur', manual: false, trackId: 0, nearEnd: false, lastId: 0 };
   function loadNote(id) {
     if (noteCache.has(id)) return Promise.resolve(noteCache.get(id));
     if (notePending.has(id)) return notePending.get(id);
@@ -2237,8 +2237,16 @@
     if (e === 'repeat') return T(S.queue[0]);
     const ids = plannedMore(e); return ids.length ? T(ids[0]) : null;
   }
+  /** Skladba, ktorá hrala pred aktuálnou (vo fronte, inak podľa histórie tohto prehrávania). */
+  function peekPrev() {
+    if (S.qi > 0 && S.queue[S.qi - 1]) return T(S.queue[S.qi - 1]);
+    return NOTE_UI.lastId && (!current() || NOTE_UI.lastId !== current().id) ? T(NOTE_UI.lastId) : null;
+  }
   function refreshNotes() {
     const t = current(), n = peekNext();
+    if (t && NOTE_UI.trackId && t.id !== NOTE_UI.trackId) NOTE_UI.lastId = NOTE_UI.trackId;
+    const pv = peekPrev();
+    if (pv && pv.note && !noteCache.has(pv.id)) loadNote(pv.id).then(renderNote);
     if (t && t.id !== NOTE_UI.trackId) { NOTE_UI.trackId = t.id; NOTE_UI.manual = false; NOTE_UI.nearEnd = false; npShowNote = true; }
     const want = [t, n].filter(x => x && x.note && !noteCache.has(x.id));
     if (want.length) Promise.all(want.map(x => loadNote(x.id))).then(renderNote);
@@ -2252,17 +2260,29 @@
   }
   function renderNote() {
     if (!S.loaded) return;
-    const t = current(), n = peekNext();
-    const curHtml = t && t.note && S.prefs.noteAuto ? noteCache.get(t.id) || '' : '';
-    const nextHtml = n && n.note && S.prefs.noteNext && (!t || n.id !== t.id) ? noteCache.get(n.id) || '' : '';
+    const t = current(), n0 = peekNext(), p0 = peekPrev();
+    const n = n0 && (!t || n0.id !== t.id) ? n0 : null, pv = p0 && (!t || p0.id !== t.id) ? p0 : null;
+    const noteOf = (x) => x && x.note ? noteCache.get(x.id) || '' : '';
+    const curHtml = S.prefs.noteAuto ? noteOf(t) : '';
+    const nextHtml = S.prefs.noteNext ? noteOf(n) : '';
+    const prevHtml = S.prefs.noteNext ? noteOf(pv) : '';
     const lyr = t && t.lyrics && S.prefs.lyricsAuto ? lyrCache.get(t.id) : null;
     const lyrHtml = lyr && lyr.lines.length ? lyricsHtml(lyr) : '';
-    let tab = NOTE_UI.manual ? NOTE_UI.tab : (nextHtml && NOTE_UI.nearEnd ? 'next' : curHtml ? 'cur' : lyrHtml ? 'lyr' : 'next');
-    const avail = { cur: curHtml, next: nextHtml, lyr: lyrHtml };
-    if (!avail[tab]) tab = ['cur', 'lyr', 'next'].find(k => avail[k]) || 'cur';
+    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml);
+    // záložky Predchádzajúca / Nasleduje sú vždy, keď je panel otvorený – aj keď skladba poznámku nemá (aby bolo vidieť, ktorá to je)
+    const empty = (x, label) => `<div class="note-empty text-body-secondary"><i class="bi bi-journal"></i> ${label} <b>${esc(x.title)}</b>${x.artist ? ' · ' + esc(x.artist) : ''} nemá poznámku.
+      <button type="button" class="btn btn-sm btn-link p-0 align-baseline" data-action="dock-note-edit">Pridať poznámku</button></div>`;
+    const avail = {
+      cur: curHtml || (t && has && S.prefs.noteAuto ? empty(t, 'Hraná skladba') : ''),
+      lyr: lyrHtml,
+      prev: pv && S.prefs.noteNext && has ? prevHtml || empty(pv, 'Predchádzajúca skladba') : '',
+      next: n && S.prefs.noteNext && has ? nextHtml || empty(n, 'Nasledujúca skladba') : ''
+    };
+    if (has && S.prefs.noteNext && !n && t) avail.next = `<div class="note-empty text-body-secondary"><i class="bi bi-stop-circle"></i> Po tejto skladbe už nič nehrá (koniec fronty: ${esc(END_ACTIONS[S.prefs.endAction] || '')}).</div>`;
+    let tab = NOTE_UI.manual ? NOTE_UI.tab : (nextHtml && NOTE_UI.nearEnd ? 'next' : curHtml ? 'cur' : lyrHtml ? 'lyr' : nextHtml ? 'next' : prevHtml ? 'prev' : 'cur');
+    if (!avail[tab]) tab = ['cur', 'lyr', 'next', 'prev'].find(k => avail[k]) || 'cur';
     NOTE_UI.tab = tab;
-    const has = !!(curHtml || nextHtml || lyrHtml);
-    const shown = tab === 'next' ? n : t;
+    const shown = tab === 'next' ? (n || t) : tab === 'prev' ? pv : t;
     const html = avail[tab] || '';
     const box = $('#dock-note'), body = $('#dock-note-body');
     box.hidden = !has;
@@ -2270,14 +2290,14 @@
     box.classList.toggle('is-next', has && tab === 'next');
     $('.main').classList.toggle('with-note', has && !dockNoteCollapsed);
     const tabBtn = (k, label, x) => `<button type="button" class="note-tab${tab === k ? ' active' : ''}" data-note-tab="${k}" title="${esc(x.title)}"><small>${label}</small> <span>${esc(x.title)}</span></button>`;
-    const tabsHtml = has ? (curHtml ? tabBtn('cur', 'Teraz', t) : '') + (lyrHtml ? `<button type="button" class="note-tab${tab === 'lyr' ? ' active' : ''}" data-note-tab="lyr" title="Text piesne"><small>Text</small> <span><i class="bi bi-music-note-list"></i>${lyr.synced ? ' <i class="bi bi-stopwatch"></i>' : ''}</span></button>` : '') + (nextHtml ? tabBtn('next', 'Nasleduje', n) : '') : '';
+    const tabsHtml = has ? (avail.prev ? tabBtn('prev', 'Predtým', pv) : '') + (avail.cur ? tabBtn('cur', 'Teraz', t) : '') + (lyrHtml ? `<button type="button" class="note-tab${tab === 'lyr' ? ' active' : ''}" data-note-tab="lyr" title="Text piesne"><small>Text</small> <span><i class="bi bi-music-note-list"></i>${lyr.synced ? ' <i class="bi bi-stopwatch"></i>' : ''}</span></button>` : '') + (avail.next ? tabBtn('next', 'Nasleduje', n || { title: '—' }) + '' : '') : '';
     const tabsBox = $('#note-tabs');
     if (tabsBox.dataset.html !== tabsHtml) { tabsBox.innerHTML = tabsHtml; tabsBox.dataset.html = tabsHtml; }
     const key = has ? tab + ':' + shown.id + ':' + html.length + ':' + html.slice(0, 40) : '';
     if (body.dataset.key !== key) {
       body.innerHTML = has ? html : '';
       body.scrollTop = 0;
-      $('#np-note-body').innerHTML = has ? (tab === 'next' ? `<div class="np-note-next"><i class="bi bi-skip-end-fill"></i> Nasleduje: <b>${esc(n.title)}</b></div>` : '') + html : '';
+      $('#np-note-body').innerHTML = has ? (tab === 'next' && n ? `<div class="np-note-next"><i class="bi bi-skip-end-fill"></i> Nasleduje: <b>${esc(n.title)}</b></div>` : tab === 'prev' ? `<div class="np-note-next"><i class="bi bi-skip-start-fill"></i> Predtým: <b>${esc(pv.title)}</b></div>` : '') + html : '';
       body.dataset.key = key;
       LYR.lastIdx = -2; lyricsTick(true);
     }

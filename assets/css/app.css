@@ -639,3 +639,10 @@ body.is-dragging, body.is-dragging * { user-select: none !important; -webkit-use
   .dock-pinned .note-route .dock-note:not([hidden]) { position: sticky; top: calc(var(--pl-topbar-h, 63px) + var(--pl-dock-h, 0px)); z-index: 13; margin-top: 0; box-shadow: 0 8px 20px rgba(0, 0, 0, .12); }
   .dock-pinned .note-route .dock-note-body { max-height: 24vh; }
 }
+.note-empty { font-size: .92rem; }
+.note-tabs { flex-wrap: nowrap; }
+.note-tab { max-width: 34%; }
+@media (min-width: 1280px) { .note-route.with-note .note-tab { max-width: 40%; } }
+/* záložky Predtým / Teraz / Text / Nasleduje: rovnaká šírka, popis nad názvom */
+.note-tabs .note-tab { flex: 1 1 0; min-width: 0; max-width: none; display: flex; flex-direction: column; align-items: flex-start; border-radius: 10px; padding: 4px 10px; line-height: 1.25; text-align: left; }
+.note-tabs .note-tab > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
