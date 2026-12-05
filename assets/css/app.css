@@ -695,3 +695,59 @@ body.is-dragging, body.is-dragging * { user-select: none !important; -webkit-use
 .tree-empty { padding: 8px 10px 8px calc(62px + var(--d, 0) * 26px); border-bottom: 1px solid var(--bs-border-color); }
 .tree-play { color: var(--pl-accent); }
 @media (max-width: 575.98px) { .tree-page .tree-row { padding-left: calc(6px + var(--d, 0) * 16px); gap: 8px; } .tree-ico, .tree-cover { width: 38px; height: 38px; } }
+
+/* ---------------- zložky vnútri playlistu ---------------- */
+.plf { margin: 6px 0; }
+.plf-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px; margin-left: calc(var(--d, 0) * 22px); border-radius: 12px; background: color-mix(in srgb, var(--pl-accent) 6%, transparent); border: 1px solid color-mix(in srgb, var(--pl-accent) 18%, var(--bs-border-color)); cursor: pointer; }
+.plf-head:hover { background: color-mix(in srgb, var(--pl-accent) 11%, transparent); }
+.plf.open > .plf-head .tree-toggle .bi { transform: rotate(90deg); }
+.plf-head .tree-toggle .bi { transition: transform .15s; }
+.plf-ico { width: 40px; height: 40px; flex: none; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.35rem; color: var(--pl-accent); background: color-mix(in srgb, var(--pl-accent) 14%, transparent); }
+.plf-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.plf-name b, .plf-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plf-body { margin-left: calc(var(--d, 0) * 22px + 26px); padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--pl-accent) 25%, transparent); }
+.plf:not(.open) > .plf-body { display: none; }
+.plf-body .plf-head, .plf-body .plf-tracks { margin-left: 0; }
+.plf-body .plf-body { margin-left: 26px; }
+.plf-empty { padding: 8px 4px; }
+.plf-root > .plf-tracks { margin-top: 10px; }
+@media (max-width: 575.98px) { .plf-body { margin-left: 12px; padding-left: 4px; } .plf-body .plf-body { margin-left: 12px; } .plf-ico { width: 34px; height: 34px; } }
+
+/* ---------------- ľavé menu: kategórie, šírka ---------------- */
+.sidebar { display: flex; flex-direction: column; }
+.side-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; margin: 0 -6px; padding: 0 6px; scrollbar-width: thin; }
+.side-group { margin-bottom: 4px; }
+.side-group-head { width: 100%; display: flex; align-items: center; gap: 8px; border: 0; background: none; text-align: left; padding: 14px 12px 6px; cursor: pointer; }
+.side-group-btn { flex: 1; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.side-group-head:hover, .side-group-btn:hover { color: var(--bs-body-color); }
+.side-group-ico { font-size: .9rem; opacity: .8; }
+.side-chev { margin-left: auto; font-size: .7rem; transition: transform .15s; }
+.side-group.closed .side-chev { transform: rotate(-90deg); }
+.side-group.closed .side-group-body { display: none; }
+.side-group-btn .side-chev { margin-left: 6px; }
+.side-playlists { min-height: 0; }
+.side-mini-only { display: none !important; }
+.side-resizer { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 5; }
+.side-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .15s; }
+.side-resizer:hover::after, .side-resizing .side-resizer::after, .side-resizer:focus-visible::after { background: var(--pl-accent); }
+.side-resizing, .side-resizing * { cursor: col-resize !important; user-select: none !important; }
+.side-resizing .main, .side-resizing .sidebar { transition: none !important; }
+.sidebar .nav-link .lbl, .brand .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* úzky pás s ikonami */
+.sidebar.mini { padding-left: 8px; padding-right: 8px; }
+.sidebar.mini .lbl, .sidebar.mini .side-chev, .sidebar.mini .side-pl-tools, .sidebar.mini .side-playlists { display: none !important; }
+.sidebar.mini .side-mini-only { display: flex !important; }
+.sidebar.mini .nav-link { justify-content: center; padding: .55rem 0; }
+.sidebar.mini .brand { justify-content: center; padding: 0 0 16px; }
+.sidebar.mini .side-group-head { justify-content: center; padding: 10px 0 4px; border-top: 1px solid var(--bs-border-color); cursor: default; }
+.sidebar.mini .side-group:first-child .side-group-head { border-top: 0; }
+.sidebar.mini .side-group-btn { flex: none; justify-content: center; }
+.sidebar.mini .side-group.closed .side-group-body { display: flex; }
+.sidebar.mini .side-group-ico { display: none; }
+/* krajšia cesta (zložky) */
+.crumbs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.crumb { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: .82rem; font-weight: 500; text-decoration: none; color: var(--bs-body-color); background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); transition: background .15s, border-color .15s; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.crumb:hover { background: color-mix(in srgb, var(--pl-accent) 12%, transparent); border-color: color-mix(in srgb, var(--pl-accent) 40%, transparent); color: var(--bs-body-color); }
+.crumb .bi { color: var(--pl-accent); font-size: .85rem; }
+.crumb-cur { background: color-mix(in srgb, var(--pl-accent) 16%, transparent); border-color: color-mix(in srgb, var(--pl-accent) 35%, transparent); font-weight: 600; }
+.crumb-sep { font-size: .65rem; color: var(--bs-secondary-color); }

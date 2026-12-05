@@ -9,32 +9,52 @@ page_head('Prehrávač', 'app-page');
 <div class="app">
   <!-- Bočný panel (desktop) -->
   <aside class="sidebar d-none d-lg-flex flex-column">
-    <a class="brand" href="#library"><img src="<?= e(base_path()) ?>assets/icons/icon.svg" alt="" width="32" height="32"> <span><?= e(player_config()['app_name']) ?></span></a>
-    <nav class="nav flex-column side-nav">
-      <a class="nav-link" href="#library" data-nav="library"><i class="bi bi-music-note-list"></i> Skladby</a>
-      <a class="nav-link" href="#artists" data-nav="artists"><i class="bi bi-person-video2"></i> Interpreti</a>
-      <a class="nav-link" href="#albums" data-nav="albums"><i class="bi bi-disc"></i> Albumy</a>
-      <a class="nav-link" href="#genres" data-nav="genres"><i class="bi bi-tags"></i> Žánre</a>
-      <a class="nav-link" href="#favorites" data-nav="favorites"><i class="bi bi-heart"></i> Obľúbené</a>
-      <a class="nav-link" href="#recent" data-nav="recent"><i class="bi bi-clock-history"></i> Nedávno hrané</a>
-      <a class="nav-link" href="#stats" data-nav="stats"><i class="bi bi-graph-up"></i> Štatistiky</a>
-      <a class="nav-link" href="#queue" data-nav="queue"><i class="bi bi-list-ol"></i> Fronta</a>
-      <a class="nav-link" href="#notes" data-nav="notes"><i class="bi bi-journal-richtext"></i> Poznámky</a>
-      <a class="nav-link" href="#visualizer" data-nav="visualizer"><i class="bi bi-soundwave"></i> Vizualizácia</a>
-      <a class="nav-link" href="#offline" data-nav="offline"><i class="bi bi-cloud-check"></i> Offline</a>
-      <a class="nav-link" href="#upload" data-nav="upload"><i class="bi bi-cloud-arrow-up"></i> Nahrať hudbu</a>
-    </nav>
-    <div class="side-section d-flex justify-content-between align-items-center">
-      <span>Playlisty</span>
-      <button class="btn btn-sm btn-link p-0" data-action="new-playlist" title="Nový playlist"><i class="bi bi-plus-lg"></i></button>
+    <a class="brand" href="#library"><img src="<?= e(base_path()) ?>assets/icons/icon.svg" alt="" width="32" height="32"> <span class="lbl"><?= e(player_config()['app_name']) ?></span></a>
+    <div class="side-scroll">
+      <div class="side-group" data-side-group="lib">
+        <button type="button" class="side-section side-group-head" data-side-toggle="lib" title="Knižnica"><i class="bi bi-collection side-group-ico"></i><span class="lbl">Knižnica</span><i class="bi bi-chevron-down side-chev"></i></button>
+        <nav class="nav flex-column side-nav side-group-body">
+          <a class="nav-link" href="#library" data-nav="library" title="Skladby"><i class="bi bi-music-note-list"></i> <span class="lbl">Skladby</span></a>
+          <a class="nav-link" href="#artists" data-nav="artists" title="Interpreti"><i class="bi bi-person-video2"></i> <span class="lbl">Interpreti</span></a>
+          <a class="nav-link" href="#albums" data-nav="albums" title="Albumy"><i class="bi bi-disc"></i> <span class="lbl">Albumy</span></a>
+          <a class="nav-link" href="#genres" data-nav="genres" title="Žánre"><i class="bi bi-tags"></i> <span class="lbl">Žánre</span></a>
+        </nav>
+      </div>
+      <div class="side-group" data-side-group="me">
+        <button type="button" class="side-section side-group-head" data-side-toggle="me" title="Moja hudba"><i class="bi bi-person-heart side-group-ico"></i><span class="lbl">Moja hudba</span><i class="bi bi-chevron-down side-chev"></i></button>
+        <nav class="nav flex-column side-nav side-group-body">
+          <a class="nav-link" href="#favorites" data-nav="favorites" title="Obľúbené"><i class="bi bi-heart"></i> <span class="lbl">Obľúbené</span></a>
+          <a class="nav-link" href="#recent" data-nav="recent" title="Nedávno hrané"><i class="bi bi-clock-history"></i> <span class="lbl">Nedávno hrané</span></a>
+          <a class="nav-link" href="#queue" data-nav="queue" title="Fronta"><i class="bi bi-list-ol"></i> <span class="lbl">Fronta</span></a>
+          <a class="nav-link" href="#notes" data-nav="notes" title="Poznámky"><i class="bi bi-journal-richtext"></i> <span class="lbl">Poznámky</span></a>
+          <a class="nav-link" href="#offline" data-nav="offline" title="Offline"><i class="bi bi-cloud-check"></i> <span class="lbl">Offline</span></a>
+        </nav>
+      </div>
+      <div class="side-group" data-side-group="tools">
+        <button type="button" class="side-section side-group-head" data-side-toggle="tools" title="Prehľad a nástroje"><i class="bi bi-grid side-group-ico"></i><span class="lbl">Prehľad a nástroje</span><i class="bi bi-chevron-down side-chev"></i></button>
+        <nav class="nav flex-column side-nav side-group-body">
+          <a class="nav-link" href="#stats" data-nav="stats" title="Štatistiky"><i class="bi bi-graph-up"></i> <span class="lbl">Štatistiky</span></a>
+          <a class="nav-link" href="#visualizer" data-nav="visualizer" title="Vizualizácia"><i class="bi bi-soundwave"></i> <span class="lbl">Vizualizácia</span></a>
+          <a class="nav-link" href="#upload" data-nav="upload" title="Nahrať hudbu"><i class="bi bi-cloud-arrow-up"></i> <span class="lbl">Nahrať hudbu</span></a>
+        </nav>
+      </div>
+      <div class="side-group" data-side-group="pl">
+        <div class="side-section side-group-head d-flex align-items-center">
+          <button type="button" class="side-group-btn" data-side-toggle="pl" title="Playlisty"><i class="bi bi-collection-play side-group-ico"></i><span class="lbl">Playlisty</span><i class="bi bi-chevron-down side-chev"></i></button>
+          <span class="side-pl-tools ms-auto"><button class="btn btn-sm btn-link p-0" data-action="folder-new" data-id="" title="Nová zložka"><i class="bi bi-folder-plus"></i></button>
+          <button class="btn btn-sm btn-link p-0 ms-2" data-action="new-playlist" title="Nový playlist"><i class="bi bi-plus-lg"></i></button></span>
+        </div>
+        <nav class="nav flex-column side-nav side-playlists side-group-body" id="side-playlists"></nav>
+        <a class="nav-link side-mini-only" href="#playlists" data-nav="playlists" title="Playlisty"><i class="bi bi-collection-play"></i></a>
+      </div>
     </div>
-    <nav class="nav flex-column side-nav side-playlists flex-grow-1 overflow-auto" id="side-playlists"></nav>
     <nav class="nav flex-column side-nav border-top pt-2">
-      <a class="nav-link" href="#settings" data-nav="settings"><i class="bi bi-gear"></i> Nastavenia</a>
+      <a class="nav-link" href="#settings" data-nav="settings" title="Nastavenia"><i class="bi bi-gear"></i> <span class="lbl">Nastavenia</span></a>
       <?php if ($user['is_admin']): ?>
-        <a class="nav-link" href="<?= e(base_path()) ?>admin.php"><i class="bi bi-shield-lock"></i> Administrácia</a>
+        <a class="nav-link" href="<?= e(base_path()) ?>admin.php" title="Administrácia"><i class="bi bi-shield-lock"></i> <span class="lbl">Administrácia</span></a>
       <?php endif; ?>
     </nav>
+    <div class="side-resizer" id="side-resizer" title="Potiahnutím zmeníte šírku menu · dvojklik = pôvodná šírka" role="separator" aria-orientation="vertical"></div>
   </aside>
 
   <!-- Hlavný obsah -->
@@ -53,7 +73,7 @@ page_head('Prehrávač', 'app-page');
         <ul class="dropdown-menu dropdown-menu-end shadow">
           <li><h6 class="dropdown-header"><?= e($user['username']) ?></h6></li>
           <li><a class="dropdown-item" href="#settings"><i class="bi bi-gear"></i> Nastavenia</a></li>
-          <?php if ($user['is_admin']): ?><li><a class="dropdown-item" href="<?= e(base_path()) ?>admin.php"><i class="bi bi-shield-lock"></i> Administrácia</a></li><?php endif; ?>
+          <?php if ($user['is_admin']): ?><li><a class="dropdown-item" href="<?= e(base_path()) ?>admin.php" title="Administrácia"><i class="bi bi-shield-lock"></i> <span class="lbl">Administrácia</span></a></li><?php endif; ?>
           <li><button class="dropdown-item" data-action="toggle-theme"><i class="bi bi-circle-half"></i> Prepnúť tému</button></li>
           <li><hr class="dropdown-divider"></li>
           <li>

@@ -7,7 +7,7 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Účty:** registrácia, prihlásenie heslom a **prihlásenie odtlačkom prsta** (passkeys / WebAuthn: Touch ID, Face ID, Android, Windows Hello, bezpečnostný kľúč)
 - **Knižnica:** skladby, interpreti, albumy, žánre, obľúbené, nedávno hrané, najhranejšie, vyhľadávanie (bez diakritiky), triedenie
 - **Prehrávanie:** fronta (prehrať ako ďalšie, pridať do fronty, presúvanie, uloženie ako playlist), náhodne, opakovanie (všetko/jedna), pretáčanie, hlasitosť, rýchlosť 0,75×–2×, **ekvalizér** s predvoľbami, **časovač vypnutia**, ovládanie zo zamknutej obrazovky a slúchadiel (Media Session), klávesové skratky, zapamätanie si poslednej skladby a pozície
-- **Playlisty:** vytváranie, premenovanie, zmena poradia, mazanie, **zložky a podzložky** zobrazené ako strom (v bočnom paneli aj na stránke Playlisty), prehratie celej zložky
+- **Playlisty:** vytváranie, premenovanie, zmena poradia, mazanie, **zložky a podzložky** zobrazené ako strom (v bočnom paneli aj na stránke Playlisty), prehratie celej zložky; **zložky aj na skladby vnútri playlistu**
 - **Upload:** viac súborov naraz aj celé priečinky (výberom aj pretiahnutím, vrátane podpriečinkov), drag & drop kamkoľvek do aplikácie, automatické načítanie tagov (ID3, Vorbis, MP4) a obalu albumu, úprava údajov a obalu
 - **Dizajn:** svetlá, tmavá alebo automatická téma (podľa systému) s prepínačom v hornej lište, mobilné ovládanie (spodná navigácia, celoobrazovkový prehrávač)
 - **VU meter** (LED, plynulý pás, analógové ručičky) a **grafický analyzátor** (stĺpce, LED, zrkadlo, krivka, vlna, kruh, osciloskop) s nastaveniami farieb, počtu pásiem, citlivosti, plynulosti a špičiek, aj na celú obrazovku
