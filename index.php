@@ -18,6 +18,7 @@ page_head('Prehrávač', 'app-page');
           <a class="nav-link" href="#artists" data-nav="artists" title="Interpreti"><i class="bi bi-person-video2"></i> <span class="lbl">Interpreti</span></a>
           <a class="nav-link" href="#albums" data-nav="albums" title="Albumy"><i class="bi bi-disc"></i> <span class="lbl">Albumy</span></a>
           <a class="nav-link" href="#genres" data-nav="genres" title="Žánre"><i class="bi bi-tags"></i> <span class="lbl">Žánre</span></a>
+          <a class="nav-link" href="#local" data-nav="local" title="Hudba zo zariadenia (bez nahrávania)"><i class="bi bi-hdd"></i> <span class="lbl">Zo zariadenia</span></a>
         </nav>
       </div>
       <div class="side-group" data-side-group="me">

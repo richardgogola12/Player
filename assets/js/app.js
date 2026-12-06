@@ -25,7 +25,9 @@
     return (i ? b.toFixed(1) : b) + ' ' + u[i];
   };
   const plural = (n, one, few, many) => n === 1 ? one : (n >= 2 && n <= 4 ? few : many);
-  const coverUrl = (t) => t && t.cover ? `${BASE}cover.php?id=${t.id}&v=${t.cover}` : `${BASE}assets/icons/cover-default.svg`;
+  const coverUrl = (t) => t && t.localCover ? t.localCover : t && t.cover && t.id > 0 ? `${BASE}cover.php?id=${t.id}&v=${t.cover}` : `${BASE}assets/icons/cover-default.svg`;
+  /** Skladba je prehrateľná bez internetu (uložená offline alebo z priečinka v zariadení). */
+  const playableOffline = (id) => id < 0 || OFF.has(id);
   const DEFAULT_COVER = `${BASE}assets/icons/cover-default.svg`;
 
   // ------------------------------------------------------------------ stav
@@ -209,9 +211,9 @@
 
   function playIndex(i, autoplay = true, startAt = 0) {
     if (i < 0 || i >= S.queue.length) return;
-    if (autoplay && !isOn() && !OFF.has(S.queue[i])) {
+    if (autoplay && !isOn() && !playableOffline(S.queue[i])) {
       let j = i;
-      while (j < S.queue.length && !OFF.has(S.queue[j])) j++;
+      while (j < S.queue.length && !playableOffline(S.queue[j])) j++;
       if (j >= S.queue.length) { P.toast('Bez internetu sa dajú prehrať len skladby uložené offline.', 'warning', 5000); return; }
       P.toast('Preskočené skladby, ktoré nie sú uložené offline.', 'warning');
       i = j;
@@ -226,17 +228,28 @@
     if (autoplay) noteRecent(t.id);
     if (XF.on && !XF.starting) xfadeStop();
     XF.gapFor = 0;
-    audio.src = `${BASE}stream.php?id=${t.id}`;
-    applyTrackGain(true);
-    if (S.prefs.rg && t.gain === null) RG.enqueue(t.id, true);
-    audio.playbackRate = S.rate;
-    if (startAt) {
-      audio.addEventListener('loadedmetadata', function once() { audio.currentTime = startAt; audio.removeEventListener('loadedmetadata', once); });
-    }
-    if (autoplay) {
-      ensureEq();
-      audio.play().catch(err => { if (err.name !== 'AbortError') P.toast('Prehrávanie zablokované – ťuknite na ▶', 'warning'); });
-    }
+    const begin = (src) => {
+      audio.src = src;
+      applyTrackGain(true);
+      if (S.prefs.rg && t.gain === null && t.id > 0) RG.enqueue(t.id, true);
+      audio.playbackRate = S.rate;
+      if (startAt) {
+        audio.addEventListener('loadedmetadata', function once() { audio.currentTime = startAt; audio.removeEventListener('loadedmetadata', once); });
+      }
+      if (autoplay) {
+        ensureEq();
+        audio.play().catch(err => { if (err.name !== 'AbortError') P.toast('Prehrávanie zablokované – ťuknite na ▶', 'warning'); });
+      }
+    };
+    if (t.id < 0) {
+      // skladba z priečinka v zariadení – bez nahrávania na server
+      S.intentPause = Date.now(); nativePause();
+      LOCAL.src(t, autoplay).then(url => { if (current() === t && url) begin(url); }).catch(err => {
+        if (current() !== t) return;
+        P.toast(err.message || 'Súbor sa nepodarilo otvoriť.', 'warning', 6000);
+        if (autoplay && err.code === 'missing' && S.prefs.skipUnsupported) setTimeout(() => next(false, true), 800);
+      });
+    } else begin(`${BASE}stream.php?id=${t.id}`);
     updateNowPlaying();
     saveState();
   }
@@ -720,7 +733,7 @@
     if (t && !S.countedPlay && audio.currentTime > Math.min(30, (audio.duration || 60) / 2)) {
       S.countedPlay = true;
       t.plays++; t.last_played = new Date().toISOString();
-      P.api('played', { id: t.id, duration: audio.duration || 0 }).catch(() => {});
+      if (t.id > 0) P.api('played', { id: t.id, duration: audio.duration || 0 }).catch(() => {});
     }
   });
   audio.addEventListener('loadedmetadata', () => {
@@ -780,7 +793,7 @@
     const xf = +S.prefs.xfade || 0;
     // načítať ďalšiu skladbu dopredu, aby prechod nemal medzeru
     const nid = nextTrackId();
-    if (nid && XF.prefetched !== nid && left < 25 && !OFF.has(nid) && isOn() && (xf > 0 || S.prefs.gapless)) {
+    if (nid > 0 && XF.prefetched !== nid && left < 25 && !OFF.has(nid) && isOn() && (xf > 0 || S.prefs.gapless)) {
       XF.prefetched = nid;
       fetch(`${BASE}stream.php?id=${nid}`, { credentials: 'same-origin' }).then(r => r.blob()).catch(() => {});
     }
@@ -834,7 +847,7 @@
     document.body.classList.toggle('casting', CAST.on);
   }
   async function castPrepare(t) {
-    if (!CAST.el || !t || CAST.forId === t.id || !isOn()) return;
+    if (!CAST.el || !t || t.id < 0 || CAST.forId === t.id || !isOn()) return;
     CAST.forId = t.id;
     try {
       const r = await P.api('cast_url', { id: t.id }, { noQueue: true, noReauth: true });
@@ -961,7 +974,7 @@
     if (!t || !audio.src) return;
     const code = audio.error ? audio.error.code : 0;
     // výpadok siete (alebo skladba nie je v zariadení a sme offline) → obnoviť / pokračovať uloženou skladbou
-    if (code === 2 || (!OFF.has(t.id) && !(await OFF.probe()))) { recover('error'); return; }
+    if (t.id > 0 && (code === 2 || (!OFF.has(t.id) && !(await OFF.probe())))) { recover('error'); return; }
     P.toast(`Skladbu „${t.title}“ sa nepodarilo prehrať (${t.format.toUpperCase()}).`, 'danger', 5000);
     if (S.prefs.skipUnsupported) setTimeout(() => next(true), 800);
   });
@@ -999,9 +1012,9 @@
     REC.busy = true;
     try {
       const pos = audio.currentTime || 0;
-      const on = OFF.has(t.id) ? true : await OFF.probe();
+      const on = playableOffline(t.id) ? true : await OFF.probe();
       if (!on) {
-        let j = S.qi + 1; while (j < S.queue.length && !OFF.has(S.queue[j])) j++;
+        let j = S.qi + 1; while (j < S.queue.length && !playableOffline(S.queue[j])) j++;
         if (j < S.queue.length) { P.toast('Bez internetu – pokračujem skladbou uloženou v zariadení', 'warning', 5000); playIndex(j); }
         else { REC.waitOnline = { id: t.id, pos }; P.toast('Vypadol internet. Prehrávanie bude pokračovať hneď po pripojení.', 'warning', 6000); }
         return;
@@ -1546,6 +1559,7 @@
   let ctxTrack = null, ctxOpts = {};
   function openCtx(btn, trackId, opts = {}) {
     if (document.documentElement.classList.contains('kiosk')) return;
+    if (trackId < 0) { LOCAL.menu(trackId); return; }
     ctxTrack = T(trackId); ctxOpts = opts;
     if (!ctxTrack) return;
     const items = [
@@ -1641,6 +1655,7 @@
 
   async function toggleFav(t) {
     if (!t) return;
+    if (t.id < 0) { P.toast('Skladby zo zariadenia sa nedajú pridať do obľúbených – najprv ich nahrajte do knižnice.', 'secondary', 4000); return; }
     t.fav = !t.fav;
     updateFav();
     $$(`.track-row[data-id="${t.id}"] .fav-btn`).forEach(b => { b.innerHTML = favIcon(t); b.classList.toggle('on', t.fav); });
@@ -2358,7 +2373,7 @@
       <div class="tr-album d-none d-md-block text-truncate">${esc(t.album)}</div>
       ${OFF.has(t.id) ? '<i class="bi bi-cloud-check-fill tr-off" title="Uložené offline"></i>' : ''}
       ${t.note ? `<button class="btn btn-icon note-btn" data-note-open title="Zobraziť poznámku"><i class="bi bi-journal-text"></i></button>` : ''}
-      <button class="btn btn-icon fav-btn${t.fav ? ' on' : ''}" data-fav aria-label="Obľúbené">${favIcon(t)}</button>
+      ${t.id > 0 ? `<button class="btn btn-icon fav-btn${t.fav ? ' on' : ''}" data-fav aria-label="Obľúbené">${favIcon(t)}</button>` : '<span class="tr-local" title="Zo zariadenia"><i class="bi bi-hdd"></i></span>'}
       <div class="tr-dur">${t.duration ? fmtTime(t.duration) : ''}</div>
       ${opts.reorder ? `<div class="tr-move d-flex flex-column"><button class="btn btn-icon btn-xs" data-move="-1" aria-label="Posunúť hore"><i class="bi bi-chevron-up"></i></button><button class="btn btn-icon btn-xs" data-move="1" aria-label="Posunúť dole"><i class="bi bi-chevron-down"></i></button></div>` : ''}
       <button class="btn btn-icon" data-ctx aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button>
@@ -2678,6 +2693,7 @@
     visualizer(view) { renderVisualizer(view); },
     offline(view) { renderOffline(view); },
     upload(view) { renderUpload(view); },
+    local(view, arg) { LOCAL.render(view, arg || ''); },
     settings(view) { renderSettings(view); },
     async stats(view) {
       viewTitle = 'Štatistiky';
@@ -2694,7 +2710,7 @@
     },
     more(view) {
       viewTitle = 'Viac';
-      const links = [['#artists', 'bi-person-video2', 'Interpreti'], ['#genres', 'bi-tags', 'Žánre'], ['#favorites', 'bi-heart', 'Obľúbené'],
+      const links = [['#local', 'bi-hdd', 'Zo zariadenia (bez nahrávania)'], ['#artists', 'bi-person-video2', 'Interpreti'], ['#genres', 'bi-tags', 'Žánre'], ['#favorites', 'bi-heart', 'Obľúbené'],
         ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia'], ['#offline', 'bi-cloud-check', 'Offline'],
         ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#stats', 'bi-graph-up', 'Štatistiky'], ['#queue', 'bi-list-ol', 'Fronta'], ['#settings', 'bi-gear', 'Nastavenia']];
       if (USER.is_admin) links.push([BASE + 'admin.php', 'bi-shield-lock', 'Administrácia']);
@@ -2903,6 +2919,7 @@
   try { dockNoteCollapsed = localStorage.getItem('player.dockNote') === '0'; } catch (e) { /* ignore */ }
   const NOTE_UI = { tab: 'cur', manual: false, trackId: 0, nearEnd: false, lastId: 0 };
   function loadNote(id) {
+    if (id < 0) return Promise.resolve('');
     if (noteCache.has(id)) return Promise.resolve(noteCache.get(id));
     if (notePending.has(id)) return notePending.get(id);
     const pr = P.api('note_get', undefined, { query: { id } })
@@ -4134,11 +4151,303 @@
   }
 
 
+
+  // ------------------------------------------------------------------ hudba zo zariadenia (priečinok v PC / telefóne, bez nahrávania)
+  /*
+   * Chrome / Edge na PC: priečinok sa pripojí natrvalo (File System Access) – pri ďalšom otvorení stačí povoliť prístup.
+   * Ostatné prehliadače a mobily: výber priečinka alebo súborov; skladby sa skopírujú do úložiska prehliadača (nie na server),
+   * aby boli dostupné aj po zatvorení aplikácie.
+   * Skladby majú záporné id (nie sú v knižnici na serveri), prehrávajú sa cez ten istý prehrávač a frontu.
+   */
+  const LOCAL = (() => {
+    const canHandle = 'showDirectoryPicker' in window && window.isSecureContext;
+    const MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', wav: 'audio/wav', webm: 'audio/webm', aif: 'audio/aiff', aiff: 'audio/aiff', wma: 'audio/x-ms-wma', alac: 'audio/mp4', ape: 'audio/ape', amr: 'audio/amr' };
+    const st = { root: null, tracks: new Map(), perm: 'granted', scanning: false, scanDone: 0, scanTotal: 0, memOnly: false, urls: [] };
+    let dbp = null;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('IndexedDB nie je k dispozícii'));
+      const r = indexedDB.open('player-local-' + USER.id, 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('meta'); r.result.createObjectStore('tracks', { keyPath: 'path' }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const tx = async (stores, mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction(stores, mode); const out = fn(t); t.oncomplete = () => res(out instanceof IDBRequest ? out.result : out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+    const idOf = (path) => { let h = 2166136261; for (let i = 0; i < path.length; i++) { h ^= path.charCodeAt(i); h = Math.imul(h, 16777619); } return -((h >>> 0) % 2000000000 + 1); };
+    const extOf = (n) => (n.split('.').pop() || '').toLowerCase();
+    const isAudio = (n) => { const e = extOf(n); return !!(S.formats && S.formats[e]) || e in MIME; };
+    const baseTitle = (n) => n.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim();
+
+    function toTrack(e) {
+      const ext = extOf(e.name);
+      const t = {
+        id: idOf(e.path), local: true, path: e.path, title: e.title || baseTitle(e.name), artist: e.artist || '', album: e.album || (e.path.split('/').slice(-2, -1)[0] || ''),
+        genre: e.genre || '', year: e.year || null, track_no: e.track_no || null, duration: e.duration || 0, size: e.size, format: ext, mime: e.type || MIME[ext] || '',
+        cover: null, plays: 0, last_played: null, added: null, fav: false, note: false, gain: 0, lyrics: null, file: e.file || null
+      };
+      if (e.cover) { try { t.localCover = URL.createObjectURL(e.cover); } catch (er) { /* ignore */ } }
+      return t;
+    }
+    function register(e) {
+      const old = st.tracks.get(e.path);
+      if (old && old.localCover) URL.revokeObjectURL(old.localCover);
+      const t = toTrack(e);
+      st.tracks.set(e.path, t); S.byId.set(t.id, t);
+      return t;
+    }
+    function unregisterAll() {
+      st.tracks.forEach(t => { if (t.localCover) URL.revokeObjectURL(t.localCover); S.byId.delete(t.id); });
+      st.tracks.clear();
+    }
+    async function init() {
+      const [root, items] = await Promise.all([tx(['meta'], 'readonly', t => t.objectStore('meta').get('root')), tx(['tracks'], 'readonly', t => t.objectStore('tracks').getAll())]);
+      if (!root) return;
+      st.root = root;
+      (items || []).forEach(register);
+      if (root.mode === 'handle' && root.handle) {
+        try { st.perm = await root.handle.queryPermission({ mode: 'read' }); } catch (e) { st.perm = 'prompt'; }
+        if (st.perm === 'granted') setTimeout(() => scan(true), 2500);
+      }
+    }
+    async function perm(ask) {
+      const h = st.root && st.root.handle; if (!h) return false;
+      try {
+        let p = await h.queryPermission({ mode: 'read' });
+        if (p !== 'granted' && ask) p = await h.requestPermission({ mode: 'read' });
+        st.perm = p; return p === 'granted';
+      } catch (e) { st.perm = 'prompt'; return false; }
+    }
+    async function fileOf(t, ask) {
+      if (t.file) return t.file;
+      if (!st.root || st.root.mode !== 'handle') { const e = new Error('Súbor už nie je v zariadení uložený – vyberte priečinok znova.'); e.code = 'missing'; throw e; }
+      if (!await perm(ask)) { const e = new Error(`Povoľte prístup k priečinku „${st.root.name}“ (stránka Zo zariadenia → Povoliť).`); e.code = 'perm'; throw e; }
+      let dir = st.root.handle; const parts = t.path.split('/');
+      try {
+        for (const d of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(d);
+        return await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
+      } catch (er) { const e = new Error(`Súbor „${parts[parts.length - 1]}“ sa v priečinku nenašiel (presunutý alebo zmazaný?).`); e.code = 'missing'; throw e; }
+    }
+    async function src(t, ask) {
+      const f = await fileOf(t, ask);
+      const url = URL.createObjectURL(f);
+      st.urls.push(url); while (st.urls.length > 3) URL.revokeObjectURL(st.urls.shift());
+      return url;
+    }
+
+    /** Prejde priečinok (aj podpriečinky) a vráti zoznam hudobných súborov. */
+    async function walk(dir, prefix, out, depth = 0) {
+      if (depth > 12) return;
+      for await (const [name, h] of dir.entries()) {
+        if (name.startsWith('.')) continue;
+        if (h.kind === 'directory') await walk(h, prefix + name + '/', out, depth + 1);
+        else if (isAudio(name)) out.push({ path: prefix + name, name, getFile: () => h.getFile() });
+      }
+    }
+    /** Načíta tagy (názov, interpret, album, obal) a dĺžku – len pre nové alebo zmenené súbory. */
+    async function index(list, keepFiles) {
+      const known = new Map([...st.tracks.values()].map(t => [t.path, t]));
+      const stored = new Map(((await tx(['tracks'], 'readonly', t => t.objectStore('tracks').getAll())) || []).map(e => [e.path, e]));
+      const todo = [];
+      for (const it of list) {
+        const f = it.file || await it.getFile().catch(() => null); if (!f) continue;
+        const prev = stored.get(it.path);
+        if (prev && prev.size === f.size && prev.mtime === f.lastModified && (!keepFiles || prev.file)) { if (!known.has(it.path)) register(prev); continue; }
+        todo.push({ it, f });
+      }
+      st.scanTotal = todo.length; st.scanDone = 0; progress();
+      let i = 0;
+      const work = async () => {
+        while (i < todo.length) {
+          const { it, f } = todo[i++];
+          const [tags, duration] = await Promise.all([readTags(f), readDuration(f)]);
+          const e = { path: it.path, name: it.name, size: f.size, mtime: f.lastModified, type: f.type || '', duration,
+            title: (tags.title || '').trim(), artist: (tags.artist || '').trim(), album: (tags.album || '').trim(), genre: (tags.genre || '').trim(),
+            year: parseInt(tags.year, 10) || null, track_no: parseInt(String(tags.track || ''), 10) || null, cover: null };
+          if (tags.picture && tags.picture.data && tags.picture.data.length) e.cover = new Blob([new Uint8Array(tags.picture.data)], { type: tags.picture.format || 'image/jpeg' });
+          if (keepFiles) e.file = f;
+          try { await tx(['tracks'], 'readwrite', t => t.objectStore('tracks').put(e)); }
+          catch (er) { if (keepFiles) { st.memOnly = true; const e2 = Object.assign({}, e); delete e2.file; await tx(['tracks'], 'readwrite', t => t.objectStore('tracks').put(e2)).catch(() => {}); } }
+          register(e);
+          st.scanDone++; if (st.scanDone % 5 === 0) progress();
+        }
+      };
+      await Promise.all([work(), work(), work()]);
+      progress(true);
+    }
+    let progTimer = null;
+    function progress(done) {
+      clearTimeout(progTimer);
+      progTimer = setTimeout(() => { if (route.name === 'local') render(); }, done ? 50 : 400);
+    }
+    async function scan(quiet) {
+      if (st.scanning || !st.root || st.root.mode !== 'handle') return;
+      if (!await perm(!quiet)) { if (!quiet) P.toast('Bez povolenia prístupu sa priečinok nedá načítať.', 'warning'); if (route.name === 'local') render(); return; }
+      st.scanning = true; if (route.name === 'local') render();
+      try {
+        const list = []; await walk(st.root.handle, '', list);
+        const paths = new Set(list.map(x => x.path));
+        const gone = [...st.tracks.keys()].filter(p => !paths.has(p));
+        if (gone.length) {
+          await tx(['tracks'], 'readwrite', t => { const o = t.objectStore('tracks'); gone.forEach(p => o.delete(p)); });
+          gone.forEach(p => { const t = st.tracks.get(p); if (t) { if (t.localCover) URL.revokeObjectURL(t.localCover); S.byId.delete(t.id); st.tracks.delete(p); } });
+        }
+        const before = st.tracks.size;
+        await index(list, false);
+        const added = st.tracks.size - before;
+        if (!quiet || added || gone.length) P.toast(`Priečinok „${st.root.name}“: ${st.tracks.size} ${plural(st.tracks.size, 'skladba', 'skladby', 'skladieb')}${added ? `, nové: ${added}` : ''}${gone.length ? `, odstránené: ${gone.length}` : ''}`, 'success');
+      } catch (e) { P.toast('Priečinok sa nepodarilo načítať: ' + e.message, 'danger'); }
+      finally { st.scanning = false; if (route.name === 'local') render(); }
+    }
+    async function setRoot(root) {
+      unregisterAll();
+      await tx(['meta', 'tracks'], 'readwrite', t => { t.objectStore('tracks').clear(); t.objectStore('meta').put(root, 'root'); });
+      st.root = root; st.memOnly = false;
+    }
+    async function connect() {
+      if (canHandle) {
+        let h;
+        try { h = await window.showDirectoryPicker({ id: 'player-local', mode: 'read' }); } catch (e) { if (e.name !== 'AbortError') P.toast(e.message, 'danger'); return; }
+        await setRoot({ mode: 'handle', name: h.name, handle: h, at: Date.now() });
+        st.perm = 'granted';
+        await scan(false);
+        return;
+      }
+      pickFiles(true);
+    }
+    /** Mobil a prehliadače bez trvalého prístupu: výber priečinka (ak to ide) alebo súborov – skopírujú sa do úložiska prehliadača. */
+    function pickFiles(folder) {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.multiple = true; inp.hidden = true;
+      if (folder) { inp.webkitdirectory = true; inp.setAttribute('directory', ''); } else inp.accept = 'audio/*,' + Object.keys(MIME).map(e => '.' + e).join(',');
+      inp.addEventListener('change', async () => {
+        const files = [...inp.files].filter(f => isAudio(f.name)); inp.remove();
+        if (!files.length) { P.toast('Nevybrali ste žiadne hudobné súbory.', 'warning'); return; }
+        const rootName = folder && files[0].webkitRelativePath ? files[0].webkitRelativePath.split('/')[0] : 'Vybrané súbory';
+        if (!st.root || st.root.mode === 'handle') await setRoot({ mode: 'files', name: rootName, at: Date.now() });
+        const list = files.map(f => {
+          const rel = (f.webkitRelativePath || f.name).split('/');
+          const path = (folder && rel.length > 1 ? rel.slice(1) : [rel[rel.length - 1]]).join('/');
+          return { path: folder ? path : path, name: f.name, file: f };
+        });
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+        st.scanning = true; if (route.name === 'local') render(); else location.hash = '#local';
+        try { await index(list, true); } finally { st.scanning = false; }
+        P.toast(st.memOnly ? 'Skladby sú pripravené, ale v zariadení nie je miesto na ich uloženie – po zatvorení ich bude treba vybrať znova.' : `Pripravené: ${list.length} ${plural(list.length, 'skladba', 'skladby', 'skladieb')} – hrajú priamo zo zariadenia`, st.memOnly ? 'warning' : 'success', 6000);
+        if (route.name === 'local') render();
+      });
+      document.body.appendChild(inp); inp.click();
+    }
+    async function disconnect() {
+      if (!await confirmDlg('Odpojiť priečinok?', st.root && st.root.mode === 'files' ? 'Skladby skopírované v prehliadači sa vymažú. Súbory v telefóne alebo počítači zostanú.' : 'Prehrávač prestane priečinok vidieť. Súbory v počítači zostanú.', 'Odpojiť')) return;
+      const ids = new Set([...st.tracks.values()].map(t => t.id));
+      if (current() && ids.has(current().id)) audio.pause();
+      S.queue = S.queue.filter(id => !ids.has(id) || id === S.queue[S.qi]);
+      unregisterAll();
+      await tx(['meta', 'tracks'], 'readwrite', t => { t.objectStore('tracks').clear(); t.objectStore('meta').delete('root'); }).catch(() => {});
+      st.root = null; render();
+    }
+    function all() { return [...st.tracks.values()].sort((a, b) => a.path.localeCompare(b.path, 'sk', { numeric: true })); }
+    /** Obsah podpriečinka: priame podpriečinky (s počtom skladieb) a skladby. */
+    function folderView(dir) {
+      const pre = dir ? dir + '/' : '';
+      const subs = new Map(), files = [];
+      all().forEach(t => {
+        if (!t.path.startsWith(pre)) return;
+        const rest = t.path.slice(pre.length), i = rest.indexOf('/');
+        if (i < 0) files.push(t); else { const n = rest.slice(0, i); subs.set(n, (subs.get(n) || 0) + 1); }
+      });
+      return { subs: [...subs.entries()].sort((a, b) => a[0].localeCompare(b[0], 'sk', { numeric: true })), files, deep: all().filter(t => t.path.startsWith(pre)) };
+    }
+    function render(view = $('#view'), dir = route.name === 'local' ? (route.arg || '') : '') {
+      if (route.name !== 'local') return;
+      viewTitle = 'Zo zariadenia';
+      const r = st.root;
+      const mobile = matchMedia('(hover: none)').matches;
+      const how = canHandle ? 'Vyberte priečinok s hudbou v počítači. Skladby sa prehrávajú priamo z disku – nič sa nenahráva na server. Prehrávač si priečinok zapamätá a nové skladby v ňom nájde sám.'
+        : 'Vyberte priečinok (alebo súbory) s hudbou v telefóne či počítači. Skladby sa prehrávajú priamo zo zariadenia – nič sa nenahráva na server. Prehliadač si ich uloží u seba, takže budú k dispozícii aj nabudúce.';
+      if (!r) {
+        currentList = [];
+        view.innerHTML = headerHtml({ title: 'Zo zariadenia', sub: 'Hudba z priečinka v počítači alebo telefóne – bez nahrávania' })
+          + `<div class="empty local-empty"><i class="bi bi-hdd"></i><p>${how}</p>
+            <div class="d-flex flex-wrap gap-2 justify-content-center">
+              <button class="btn btn-primary btn-pill" data-local="connect"><i class="bi bi-folder2-open"></i> Vybrať priečinok</button>
+              ${canHandle ? '' : '<button class="btn btn-outline-primary btn-pill" data-local="files"><i class="bi bi-file-earmark-music"></i> Vybrať súbory</button>'}
+            </div>
+            ${!canHandle && /iPhone|iPad|iPod/.test(navigator.userAgent) ? '<p class="small text-body-secondary mt-3">Na iPhone sa dajú vybrať len súbory (napr. z aplikácie Súbory), nie celý priečinok.</p>' : ''}</div>`;
+        bindLocal(view);
+        return;
+      }
+      const v = folderView(dir);
+      currentList = v.deep;
+      const parts = dir ? dir.split('/') : [];
+      const crumbs = parts.length ? `<nav class="crumbs" aria-label="Cesta"><a class="crumb" href="#local"><i class="bi bi-hdd"></i> ${esc(r.name)}</a>${parts.map((x, i) => i < parts.length - 1 ? `<i class="bi bi-chevron-right crumb-sep"></i><a class="crumb" href="#local/${encodeURIComponent(parts.slice(0, i + 1).join('/'))}"><i class="bi bi-folder2"></i> ${esc(x)}</a>` : `<i class="bi bi-chevron-right crumb-sep"></i><span class="crumb crumb-cur"><i class="bi bi-folder2-open"></i> ${esc(x)}</span>`).join('')}</nav><div class="mt-1">` : '';
+      const needPerm = r.mode === 'handle' && st.perm !== 'granted';
+      view.innerHTML = headerHtml({ kicker: 'Zo zariadenia', title: parts.length ? parts[parts.length - 1] : r.name,
+        sub: crumbs + `${summary(v.deep)} · ${r.mode === 'handle' ? '<i class="bi bi-pc-display"></i> priečinok v počítači' : '<i class="bi bi-phone"></i> uložené v prehliadači'}` + (parts.length ? '</div>' : ''),
+        actions: (v.deep.length ? '<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať</button> <button class="btn btn-outline-secondary btn-pill" data-action="shuffle-all"><i class="bi bi-shuffle"></i><span class="d-none d-sm-inline"> Náhodne</span></button>' : '')
+          + (r.mode === 'handle' ? `<button class="btn btn-outline-secondary btn-pill" data-local="rescan"${st.scanning ? ' disabled' : ''} title="Nájsť nové a zmenené skladby"><i class="bi bi-arrow-clockwise"></i><span class="d-none d-sm-inline"> Obnoviť</span></button>`
+            : `<button class="btn btn-outline-secondary btn-pill" data-local="add" title="Pridať ďalšie skladby"><i class="bi bi-plus-lg"></i><span class="d-none d-sm-inline"> Pridať</span></button>`)
+          + `<div class="dropdown d-inline-block"><button class="btn btn-outline-secondary btn-pill" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots"></i></button>
+            <ul class="dropdown-menu dropdown-menu-end shadow">
+              <li><button class="dropdown-item" data-local="connect"><i class="bi bi-folder2-open"></i> Vybrať iný priečinok</button></li>
+              ${r.mode === 'files' ? '<li><button class="dropdown-item" data-local="files"><i class="bi bi-file-earmark-music"></i> Pridať súbory</button></li>' : ''}
+              ${v.deep.length && !document.documentElement.classList.contains('kiosk') ? '<li><button class="dropdown-item" data-local="upload"><i class="bi bi-cloud-arrow-up"></i> Nahrať tento priečinok do knižnice</button></li>' : ''}
+              <li><hr class="dropdown-divider"></li>
+              <li><button class="dropdown-item text-danger" data-local="disconnect"><i class="bi bi-x-circle"></i> Odpojiť</button></li></ul></div>` })
+        + (needPerm ? `<div class="alert alert-warning d-flex flex-wrap align-items-center gap-2"><i class="bi bi-shield-lock"></i><span class="flex-grow-1">Prehliadač potrebuje znova povoliť prístup k priečinku „${esc(r.name)}“.</span><button class="btn btn-sm btn-warning btn-pill" data-local="perm">Povoliť prístup</button></div>` : '')
+        + (st.scanning ? `<div class="alert alert-secondary small d-flex align-items-center gap-2"><span class="spinner-border spinner-border-sm"></span> Načítavam skladby${st.scanTotal ? ` – ${st.scanDone} / ${st.scanTotal}` : '…'}</div>` : '')
+        + (v.subs.length ? `<div class="tree tree-page tree-root mb-3">${v.subs.map(([n, c]) => `<div class="tree-row tree-row-folder" style="--d:0"><span class="tree-ico"><i class="bi bi-folder2"></i></span>
+            <a class="tree-name" href="#local/${encodeURIComponent((dir ? dir + '/' : '') + n)}"><b>${esc(n)}</b><small class="text-body-secondary">${c} ${plural(c, 'skladba', 'skladby', 'skladieb')}</small></a>
+            <button class="btn btn-icon btn-sm tree-play" data-local-play="${esc((dir ? dir + '/' : '') + n)}" aria-label="Prehrať priečinok"><i class="bi bi-play-fill"></i></button></div>`).join('')}</div>` : '')
+        + '<div id="list"></div>'
+        + (mobile || canHandle ? '' : '');
+      trackList($('#list', view), v.files, { context: r.name + (dir ? ' › ' + dir : ''), numbers: false,
+        empty: v.subs.length ? '' : `<div class="empty"><i class="bi bi-music-note"></i><p>${st.scanning ? 'Načítavam…' : 'V tomto priečinku nie sú žiadne skladby.'}</p></div>` });
+      bindLocal(view);
+    }
+    function bindLocal(view) {
+      $$('[data-local]', view).forEach(b => b.addEventListener('click', async () => {
+        const a = b.dataset.local;
+        if (a === 'connect') connect();
+        else if (a === 'files' || a === 'add') pickFiles(a === 'add' ? !/iPhone|iPad|iPod/.test(navigator.userAgent) : false);
+        else if (a === 'rescan') scan(false);
+        else if (a === 'perm') { if (await perm(true)) { render(); scan(true); } }
+        else if (a === 'disconnect') disconnect();
+        else if (a === 'upload') uploadDir(route.arg || '');
+      }));
+      $$('[data-local-play]', view).forEach(b => b.addEventListener('click', () => {
+        const pre = b.dataset.localPlay + '/';
+        const l = all().filter(t => t.path.startsWith(pre)); if (l.length) playList(l.map(t => t.id), 0, b.dataset.localPlay);
+      }));
+    }
+    async function uploadDir(dir) {
+      const pre = dir ? dir + '/' : '';
+      const l = all().filter(t => t.path.startsWith(pre));
+      if (!l.length) return;
+      if (!await confirmDlg('Nahrať do knižnice?', `${l.length} ${plural(l.length, 'skladba sa nahrá', 'skladby sa nahrajú', 'skladieb sa nahrá')} na server – potom budú aj na iných zariadeniach. Podpriečinky sa stanú playlistami.`, 'Nahrať', false)) return;
+      const files = [];
+      for (const t of l) { try { const f = await fileOf(t, true); files.push({ file: f, path: (st.root.name + '/' + t.path).split('/').slice(0, -1).join('/') }); } catch (e) { /* ignore */ } }
+      const n = queueUploads(files, { kind: 'grp', fid: '', looseName: st.root.name });
+      if (n) { P.toast(`Nahrávam ${n} ${plural(n, 'skladbu', 'skladby', 'skladieb')} – priebeh v „Nahrať hudbu“`, 'secondary', 5000); }
+    }
+    async function menu(id) {
+      const t = S.byId.get(id); if (!t) return;
+      const r = await choose(t.title, [['next', '⏭ Prehrať ako ďalšiu'], ['queue', '＋ Pridať do fronty'], ['folder', '📂 Otvoriť priečinok'], ...(document.documentElement.classList.contains('kiosk') ? [] : [['upload', '⇪ Nahrať do knižnice']])]);
+      if (r === 'next') { addToQueue([id], true); P.toast('Zaradené ako ďalšia skladba'); }
+      else if (r === 'queue') { addToQueue([id]); P.toast('Pridané do fronty'); }
+      else if (r === 'folder') location.hash = '#local/' + encodeURIComponent(t.path.split('/').slice(0, -1).join('/'));
+      else if (r === 'upload') {
+        try { const f = await fileOf(t, true); const n = queueUploads([{ file: f, path: '' }]); if (n) P.toast('Nahrávam do knižnice – priebeh v „Nahrať hudbu“', 'secondary'); } catch (e) { P.toast(e.message, 'warning'); }
+      }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && st.root && st.root.mode === 'handle' && st.perm === 'granted' && !st.scanning && Date.now() - (st.lastAuto || 0) > 120000) { st.lastAuto = Date.now(); scan(true); } });
+    return { init, render, src, menu, connect, count: () => st.tracks.size, has: () => !!st.root, debug: () => ({ root: st.root && { mode: st.root.mode, name: st.root.name }, n: st.tracks.size, perm: st.perm, memOnly: st.memOnly }), pickFiles };
+  })();
+  window.PlayerLocal = { debug: () => LOCAL.debug() };
+
   // ------------------------------------------------------------------ farba podľa obalu
   const TINT = { id: 0 };
   function coverTint(t) {
     const root = document.documentElement;
-    if (!t || !t.cover || !S.prefs.coverTint) { root.style.removeProperty('--pl-cover-rgb'); root.classList.remove('has-tint'); TINT.id = 0; return; }
+    if (!t || !(t.cover || t.localCover) || !S.prefs.coverTint) { root.style.removeProperty('--pl-cover-rgb'); root.classList.remove('has-tint'); TINT.id = 0; return; }
     if (TINT.id === t.id) return;
     TINT.id = t.id;
     const img = new Image();
@@ -4172,7 +4481,7 @@
       const out = [];
       const nav = [['#library', 'bi-music-note-list', 'Skladby'], ['#albums', 'bi-disc', 'Albumy'], ['#artists', 'bi-person-video2', 'Interpreti'], ['#genres', 'bi-tags', 'Žánre'],
         ['#favorites', 'bi-heart', 'Obľúbené'], ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#queue', 'bi-list-ol', 'Fronta'], ['#playlists', 'bi-collection-play', 'Playlisty'],
-        ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#offline', 'bi-cloud-check', 'Offline'], ['#stats', 'bi-graph-up', 'Štatistiky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia']];
+        ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#offline', 'bi-cloud-check', 'Offline'], ['#local', 'bi-hdd', 'Zo zariadenia (bez nahrávania)'], ['#stats', 'bi-graph-up', 'Štatistiky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia']];
       if (!kiosk()) nav.push(['#upload', 'bi-cloud-arrow-up', 'Nahrať hudbu'], ['#settings', 'bi-gear', 'Nastavenia']);
       nav.forEach(([h, i, l]) => out.push({ g: 'Prejsť na', i, l, run: () => { location.hash = h; } }));
       const cur = current();
@@ -4604,6 +4913,7 @@
     updateButtons();
     try { await OFF.scan(); } catch (e) { /* ignore */ }
     try { await loadAll(); } catch (e) { $('#view').innerHTML = `<div class="alert alert-danger m-3">${esc(e.message)}</div>`; return; }
+    await LOCAL.init().catch(() => {});
     if (st && Array.isArray(st.queue) && S.prefs.resume) {
       S.queue = st.queue.filter(id => S.byId.has(id)); S.orig = (st.orig || st.queue).filter(id => S.byId.has(id)); S.context = st.context || '';
       const curId = st.queue[st.qi];

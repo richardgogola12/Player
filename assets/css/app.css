@@ -836,3 +836,7 @@ body.sel-open .main { padding-bottom: calc(var(--pl-player-h) + var(--pl-nav-h) 
 .tour-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bs-border-color); transition: width .2s; }
 .tour-dot.on { width: 20px; border-radius: 4px; background: var(--bs-primary); }
 .tour kbd { font-size: .8rem; }
+
+/* ---------- hudba zo zariadenia ---------- */
+.local-empty p { max-width: 520px; margin-left: auto; margin-right: auto; }
+.tr-local { width: 36px; text-align: center; color: var(--bs-secondary-color); flex-shrink: 0; }

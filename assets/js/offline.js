@@ -78,7 +78,7 @@
   /** Stiahne skladby (a ich obaly a poznámky) do zariadenia. opts.auto = automatické ukladanie (bez hlášok). */
   function save(tracks, opts = {}) {
     if (!hasCaches) { if (!opts.auto) P.toast('Tento prehliadač nepodporuje offline ukladanie (potrebné je HTTPS).', 'danger', 6000); return; }
-    tracks = tracks.filter(Boolean);
+    tracks = tracks.filter(x => x && x.id > 0); // skladby zo zariadenia (záporné id) sú už v zariadení
     if (opts.auto) tracks.forEach(t => { if (!saved.has(t.id)) autoSet.add(t.id); });
     else tracks.forEach(t => autoSet.delete(t.id));
     saveAuto();
