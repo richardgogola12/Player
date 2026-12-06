@@ -267,14 +267,44 @@ page_head('Prehrávač', 'app-page');
 </div>
 
 <div class="modal fade" id="modal-eq" tabindex="-1" aria-hidden="true">
-  <div class="modal-dialog modal-dialog-centered">
+  <div class="modal-dialog modal-dialog-centered modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
     <div class="modal-content">
-      <div class="modal-header"><h5 class="modal-title"><i class="bi bi-sliders"></i> Ekvalizér</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button></div>
+      <div class="modal-header gap-2">
+        <h5 class="modal-title"><i class="bi bi-sliders"></i> Ekvalizér</h5>
+        <div class="form-check form-switch mb-0 ms-auto"><input class="form-check-input" type="checkbox" id="eq-on"><label class="form-check-label" for="eq-on">Zapnutý</label></div>
+        <button type="button" class="btn-close ms-2" data-bs-dismiss="modal" aria-label="Zavrieť"></button>
+      </div>
       <div class="modal-body">
-        <div class="form-check form-switch mb-3"><input class="form-check-input" type="checkbox" id="eq-on"><label class="form-check-label" for="eq-on">Zapnúť ekvalizér</label></div>
-        <select class="form-select mb-3" id="eq-preset"></select>
-        <div class="eq-bands" id="eq-bands"></div>
-        <p class="small text-body-secondary mt-3 mb-0">Na iPhone môže zapnutý ekvalizér obmedziť prehrávanie na pozadí.</p>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          <select class="form-select flex-grow-1 w-auto" id="eq-preset" aria-label="Predvoľba"></select>
+          <button type="button" class="btn btn-outline-primary btn-pill" id="eq-save"><i class="bi bi-bookmark-plus"></i> Uložiť</button>
+          <button type="button" class="btn btn-outline-danger btn-pill" id="eq-del" hidden><i class="bi bi-trash"></i></button>
+          <button type="button" class="btn btn-outline-secondary btn-pill" id="eq-reset" title="Všetky pásma na 0"><i class="bi bi-arrow-counterclockwise"></i></button>
+        </div>
+        <canvas class="eq-curve" id="eq-curve" aria-label="Frekvenčná charakteristika – body sa dajú ťahať"></canvas>
+        <div class="small text-body-secondary mb-2">Body v krivke sa dajú ťahať (vodorovne frekvencia, zvisle zisk, kolieskom myši šírka pásma).</div>
+        <div class="eq-sliders" id="eq-sliders"></div>
+        <div class="eq-editor">
+          <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+            <button type="button" class="btn btn-icon btn-sm" id="eq-prev" aria-label="Predchádzajúce pásmo"><i class="bi bi-chevron-left"></i></button>
+            <b class="text-nowrap">Pásmo <span id="eq-sel-n">1</span></b>
+            <button type="button" class="btn btn-icon btn-sm" id="eq-next" aria-label="Ďalšie pásmo"><i class="bi bi-chevron-right"></i></button>
+            <div class="form-check form-switch mb-0 ms-2"><input class="form-check-input" type="checkbox" id="eq-b-on"><label class="form-check-label" for="eq-b-on">Aktívne</label></div>
+            <select class="form-select form-select-sm w-auto ms-auto" id="eq-b-type" aria-label="Typ filtra"></select>
+            <button type="button" class="btn btn-sm btn-link" id="eq-b-reset">Pôvodné</button>
+          </div>
+          <div class="row g-2">
+            <label class="col-sm-4 small">Frekvencia <b id="eq-b-f-out"></b><input type="range" class="form-range" id="eq-b-f" min="0" max="1000" step="1"></label>
+            <label class="col-sm-4 small">Zisk <b id="eq-b-g-out"></b><input type="range" class="form-range" id="eq-b-g" min="-15" max="15" step="0.5"></label>
+            <label class="col-sm-4 small">Šírka (Q) <b id="eq-b-q-out"></b><input type="range" class="form-range" id="eq-b-q" min="0" max="1000" step="1"></label>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-2 small">
+          <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="eq-auto"><label class="form-check-label" for="eq-auto">Automatické predzosilnenie (bez skreslenia)</label></div>
+          <span class="text-body-secondary" id="eq-pre-info"></span>
+          <label class="d-flex align-items-center gap-2 flex-grow-1">Predzosilnenie <input type="range" class="form-range flex-grow-1" id="eq-pre" min="-15" max="6" step="0.5"><b id="eq-pre-out" class="text-nowrap"></b></label>
+        </div>
+        <p class="small text-body-secondary mt-2 mb-0">Na iPhone môže zapnutý ekvalizér obmedziť prehrávanie na pozadí. Vlastné predvoľby sa ukladajú do účtu.</p>
       </div>
     </div>
   </div>

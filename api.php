@@ -162,6 +162,59 @@ try {
             set_setting('prefs_' . $uid, $json);
             json_out(['ok' => true]);
 
+        case 'profiles':
+            // profily nastavení – uložené v účte, dajú sa načítať na ľubovoľnom zariadení
+            session_write_close();
+            $st = db()->prepare('SELECT id, name, created_at, updated_at, LENGTH(data) AS size FROM ' . t('profiles') . ' WHERE user_id = ? ORDER BY name');
+            $st->execute([$uid]);
+            json_out(['profiles' => array_map(fn($r) => ['id' => (int)$r['id'], 'name' => $r['name'], 'created_at' => $r['created_at'], 'updated_at' => $r['updated_at'], 'size' => (int)$r['size']], $st->fetchAll())]);
+
+        case 'profile_get':
+            session_write_close();
+            $st = db()->prepare('SELECT id, name, data, updated_at FROM ' . t('profiles') . ' WHERE id = ? AND user_id = ?');
+            $st->execute([(int)($_GET['id'] ?? 0), $uid]);
+            $r = $st->fetch();
+            if (!$r) {
+                json_out(['error' => 'Profil neexistuje.'], 404);
+            }
+            json_out(['profile' => ['id' => (int)$r['id'], 'name' => $r['name'], 'updated_at' => $r['updated_at'], 'data' => json_decode($r['data'], true) ?: new stdClass()]]);
+
+        case 'profile_save':
+            need_post($method);
+            $name = trim(mb_substr((string)($input['name'] ?? ''), 0, 80));
+            $data = $input['data'] ?? null;
+            $json = is_array($data) ? json_encode($data, JSON_UNESCAPED_UNICODE) : false;
+            if ($name === '' || $json === false || strlen($json) > 200000) {
+                json_out(['error' => 'Neplatný profil.'], 422);
+            }
+            $id = (int)($input['id'] ?? 0);
+            $now = date('Y-m-d H:i:s');
+            if ($id) {
+                $st = db()->prepare('UPDATE ' . t('profiles') . ' SET name = ?, data = ?, updated_at = ? WHERE id = ? AND user_id = ?');
+                $st->execute([$name, $json, $now, $id, $uid]);
+                if (!$st->rowCount()) {
+                    $chk = db()->prepare('SELECT 1 FROM ' . t('profiles') . ' WHERE id = ? AND user_id = ?');
+                    $chk->execute([$id, $uid]);
+                    if (!$chk->fetchColumn()) {
+                        json_out(['error' => 'Profil neexistuje.'], 404);
+                    }
+                }
+            } else {
+                $cnt = db()->prepare('SELECT COUNT(*) FROM ' . t('profiles') . ' WHERE user_id = ?');
+                $cnt->execute([$uid]);
+                if ((int)$cnt->fetchColumn() >= 50) {
+                    json_out(['error' => 'Môžete mať najviac 50 profilov.'], 422);
+                }
+                db()->prepare('INSERT INTO ' . t('profiles') . ' (user_id, name, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')->execute([$uid, $name, $json, $now, $now]);
+                $id = (int)db()->lastInsertId();
+            }
+            json_out(['ok' => true, 'id' => $id]);
+
+        case 'profile_delete':
+            need_post($method);
+            db()->prepare('DELETE FROM ' . t('profiles') . ' WHERE id = ? AND user_id = ?')->execute([(int)($input['id'] ?? 0), $uid]);
+            json_out(['ok' => true]);
+
         case 'note_get':
             session_write_close();
             $id = (int)($_GET['id'] ?? 0);

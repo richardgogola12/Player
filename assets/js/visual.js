@@ -2,11 +2,12 @@
 (function () {
   'use strict';
 
-  const EQ_BANDS = [60, 230, 910, 3600, 14000];
+  /** Predvolené frekvencie 10-pásmového parametrického ekvalizéra (každé pásmo sa dá posunúť). */
+  const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
   const Engine = {
     audio: null, audioB: null, ctx: null, src: null, filters: [], analyser: null, anL: null, anR: null,
-    rgA: null, fadeA: null, rgB: null, fadeB: null,
+    rgA: null, fadeA: null, rgB: null, fadeB: null, pre: null,
     built: false,
     attach(audio, audioB) { this.audio = audio; this.audioB = audioB || null; },
     /** Plynulá zmena hlasitosti uzla (prelínanie, vyrovnanie hlasitosti). */
@@ -29,7 +30,10 @@
         // hlavný prvok: vyrovnanie hlasitosti (ReplayGain) -> prelínanie -> ekvalizér
         this.rgA = this.ctx.createGain(); this.fadeA = this.ctx.createGain();
         this.src.connect(this.rgA); this.rgA.connect(this.fadeA);
-        let node = this.fadeA;
+        // predzosilnenie ekvalizéra (aby zosilnené pásma neskresľovali)
+        this.pre = this.ctx.createGain();
+        this.fadeA.connect(this.pre);
+        let node = this.pre;
         this.filters = EQ_BANDS.map((f, i) => {
           const b = this.ctx.createBiquadFilter();
           b.type = i === 0 ? 'lowshelf' : i === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking';
@@ -41,7 +45,7 @@
           try {
             const srcB = this.ctx.createMediaElementSource(this.audioB);
             this.rgB = this.ctx.createGain(); this.fadeB = this.ctx.createGain();
-            srcB.connect(this.rgB); this.rgB.connect(this.fadeB); this.fadeB.connect(this.filters[0]);
+            srcB.connect(this.rgB); this.rgB.connect(this.fadeB); this.fadeB.connect(this.pre);
           } catch (e) { this.rgB = this.fadeB = null; }
         }
         this.analyser = this.ctx.createAnalyser();

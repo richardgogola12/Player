@@ -50,11 +50,12 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    tapWindow: 1500,
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
     vu: 'led', vuColors: 'classic',
-    autoResume: true, watchdog: true, wakeLock: 'off', coverTint: true, gestures: true,
+    autoResume: true, watchdog: true, wakeLock: 'off', coverTint: true, gestures: true, eqUser: [],
     offAuto: { fav: false, pls: [], recent: 0, wifi: false },
     an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm', pin: false }
   };
@@ -390,7 +391,7 @@
     const mode = guardMode('tap');
     if (mode === 'allow') return fn();
     if (mode === 'block') { P.toast('Prepínanie skladieb počas hrania je v Nastaveniach zakázané.', 'warning'); return; }
-    const again = lastTap.id === id && Date.now() - lastTap.t < 1500;
+    const again = lastTap.id === id && Date.now() - lastTap.t < Math.min(5000, Math.max(300, +S.prefs.tapWindow || 1500));
     lastTap = { id, t: Date.now() };
     if (again && mode !== 'confirm') { lastTap = { id: 0, t: 0 }; return fn(); }
     if (mode === 'queue') {
@@ -1129,47 +1130,235 @@
 
   // ------------------------------------------------------------------ ekvalizér
   const EQ_BANDS = [60, 230, 910, 3600, 14000];
+  // ------------------------------------------------------------------ 10-pásmový parametrický ekvalizér
+  const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  const EQ_TYPES = { peaking: 'Špička (peak)', lowshelf: 'Basový šelf', highshelf: 'Výškový šelf', lowpass: 'Dolná priepusť', highpass: 'Horná priepusť', notch: 'Zárez (notch)', bandpass: 'Pásmová priepusť' };
+  const EQ_GAIN_TYPES = ['peaking', 'lowshelf', 'highshelf'];
+  const eqDefaultBand = (i, g = 0) => ({ on: true, t: i === 0 ? 'lowshelf' : i === 9 ? 'highshelf' : 'peaking', f: EQ_FREQS[i], g, q: i === 0 || i === 9 ? 0.71 : 1.41 });
+  const eqFromGains = (gains) => EQ_FREQS.map((_, i) => eqDefaultBand(i, gains[i] || 0));
   const EQ_PRESETS = {
-    'Plochý': [0, 0, 0, 0, 0], 'Basy': [6, 4, 0, 0, 0], 'Výšky': [0, 0, 0, 3, 6], 'Vokály': [-2, 0, 4, 3, 0],
-    'Rock': [4, 2, -2, 2, 4], 'Pop': [-1, 2, 4, 2, -1], 'Elektronika': [5, 3, 0, 2, 4], 'Klasika': [3, 1, -1, 1, 3], 'Akustika': [2, 1, 2, 2, 1]
+    'Plochý': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'Basy': [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
+    'Super basy': [8, 7, 5, 3, 1, 0, 0, 0, 0, 0],
+    'Bez basov': [-6, -5, -3, -1, 0, 0, 0, 0, 0, 0],
+    'Výšky': [0, 0, 0, 0, 0, 0, 1, 3, 5, 6],
+    'Basy a výšky (loudness)': [5, 4, 2, 0, -1, -1, 0, 2, 4, 5],
+    'Vokály': [-3, -2, -1, 0, 2, 4, 4, 3, 1, 0],
+    'Reč / podcast': [-6, -4, -2, 0, 2, 4, 4, 3, 1, -1],
+    'Rock': [5, 4, 2, 0, -1, -1, 1, 3, 4, 4],
+    'Metal': [4, 3, 1, -1, -2, 0, 2, 4, 4, 3],
+    'Pop': [-1, 0, 2, 3, 4, 3, 1, 0, 1, 1],
+    'Dance': [6, 5, 3, 0, 0, -1, 0, 2, 3, 3],
+    'Elektronika': [5, 4, 1, 0, -2, 0, 1, 2, 4, 5],
+    'Hip-hop': [6, 5, 2, 3, -1, -1, 1, 0, 2, 3],
+    'R&B': [3, 6, 5, 1, -2, -1, 1, 2, 3, 3],
+    'Jazz': [3, 2, 1, 2, -1, -1, 0, 1, 2, 3],
+    'Klasika': [4, 3, 2, 1, -1, -1, 0, 2, 3, 4],
+    'Akustika': [3, 2, 1, 1, 2, 1, 2, 2, 2, 1],
+    'Country': [2, 2, 1, 0, -1, 1, 2, 3, 2, 2],
+    'Dychovka / ľudovka': [2, 3, 2, 1, 0, 1, 2, 2, 1, 0],
+    'Chill / lounge': [2, 1, 0, -1, -1, 0, 1, 1, 0, -1],
+    'Večierok': [7, 6, 3, 0, 0, 0, 1, 2, 4, 5],
+    'Teplý zvuk': [2, 2, 2, 1, 0, -1, -1, -2, -3, -3],
+    'Jasný zvuk': [-1, -1, 0, 0, 0, 1, 2, 3, 4, 4],
+    'Slúchadlá': [3, 2, 1, 0, -1, 0, 1, 2, 2, 1],
+    'Malé reproduktory / notebook': [-4, -2, 3, 4, 3, 1, 0, 1, 2, 2],
+    'Auto': [4, 3, 2, 0, -1, 0, 1, 2, 3, 3],
+    'Tiché počúvanie (noc)': [4, 3, 2, 1, 0, 0, 0, 1, 2, 3]
   };
-  const EQ = { filters: [], on: false, gains: [0, 0, 0, 0, 0] };
-  try { Object.assign(EQ, JSON.parse(localStorage.getItem('player.eq') || '{}')); } catch (e) { /* ignore */ }
+  const EQ = { filters: [], on: false, bands: eqFromGains([]), pre: 0, auto: true, preset: 'Plochý', sel: 0 };
+  try {
+    const sv = JSON.parse(localStorage.getItem('player.eq2') || 'null');
+    if (sv && Array.isArray(sv.bands) && sv.bands.length === 10) Object.assign(EQ, { on: !!sv.on, bands: sv.bands, pre: +sv.pre || 0, auto: sv.auto !== false, preset: sv.preset || '' });
+    else { const old = JSON.parse(localStorage.getItem('player.eq') || 'null'); if (old && old.on) EQ.on = true; }
+  } catch (e) { /* ignore */ }
   /** Audio graf (Web Audio) zapneme len keď ho treba: ekvalizér, VU meter alebo analyzátor. */
   const needGraph = () => EQ.on || S.prefs.vu !== 'off' || S.prefs.an.np || S.prefs.an.list || route.name === 'visualizer' || S.prefs.rg || +S.prefs.xfade > 0;
   function ensureEq() {
     if (Engine && (Engine.built || needGraph()) && Engine.ensure()) EQ.filters = Engine.filters;
     applyEq();
   }
+  const eqUser = () => Array.isArray(S.prefs.eqUser) ? S.prefs.eqUser.filter(x => x && x.name && Array.isArray(x.bands)) : [];
+  /** Najväčšie zosilnenie krivky (dB) – podľa neho sa automaticky zníži predzosilnenie, aby zvuk neskresľoval. */
+  function eqPeak() { const r = eqResponse(64); return Math.max(0, ...r.map(x => x.db)); }
+  const eqPreamp = () => EQ.auto ? -Math.round(eqPeak() * 10) / 10 : EQ.pre;
   function applyEq() {
-    EQ.filters.forEach((f, i) => { f.gain.value = EQ.on ? EQ.gains[i] : 0; });
-    try { localStorage.setItem('player.eq', JSON.stringify({ on: EQ.on, gains: EQ.gains })); } catch (e) { /* ignore */ }
+    const ctx = Engine && Engine.ctx, now = ctx ? ctx.currentTime : 0;
+    EQ.filters.forEach((f, i) => {
+      const b = EQ.bands[i] || eqDefaultBand(i);
+      const active = EQ.on && b.on;
+      // vypnuté pásmo = plochá špička (prechádza všetko)
+      f.type = active ? b.t : 'peaking';
+      f.frequency.setTargetAtTime(Math.min(20000, Math.max(20, b.f)), now, 0.015);
+      f.Q.setTargetAtTime(Math.min(18, Math.max(0.1, b.q)), now, 0.015);
+      f.gain.setTargetAtTime(active && EQ_GAIN_TYPES.includes(b.t) ? b.g : 0, now, 0.015);
+    });
+    if (Engine && Engine.pre) Engine.pre.gain.setTargetAtTime(EQ.on ? Math.pow(10, eqPreamp() / 20) : 1, now, 0.02);
+    try { localStorage.setItem('player.eq2', JSON.stringify({ on: EQ.on, bands: EQ.bands, pre: EQ.pre, auto: EQ.auto, preset: EQ.preset })); } catch (e) { /* ignore */ }
+    updateEqBtn();
+  }
+  function updateEqBtn() { $$('[data-action="equalizer"]').forEach(b => { b.classList.toggle('active', EQ.on); b.title = EQ.on ? `Ekvalizér: ${EQ.preset || 'vlastné'}` : 'Ekvalizér (vypnutý)'; }); }
+
+  // frekvenčná charakteristika (na kreslenie stačí offline kontext – funguje aj bez spusteného prehrávania)
+  let eqDrawCtx = null, eqDrawFilters = null;
+  function eqResponse(n = 240) {
+    try {
+      if (!eqDrawCtx) {
+        const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!OAC) return [];
+        eqDrawCtx = new OAC(1, 128, 44100); eqDrawFilters = EQ_FREQS.map(() => eqDrawCtx.createBiquadFilter());
+      }
+    } catch (e) { return []; }
+    const fr = new Float32Array(n), mag = new Float32Array(n), ph = new Float32Array(n), tot = new Float32Array(n).fill(1);
+    for (let i = 0; i < n; i++) fr[i] = 20 * Math.pow(1000, i / (n - 1));
+    EQ.bands.forEach((b, i) => {
+      if (!b.on) return;
+      const f = eqDrawFilters[i]; f.type = b.t; f.frequency.value = b.f; f.Q.value = b.q; f.gain.value = EQ_GAIN_TYPES.includes(b.t) ? b.g : 0;
+      f.getFrequencyResponse(fr, mag, ph);
+      for (let k = 0; k < n; k++) tot[k] *= mag[k];
+    });
+    return [...fr].map((f, k) => ({ f, db: 20 * Math.log10(Math.max(1e-6, tot[k])) }));
+  }
+  const EQV = { range: 15 };
+  const fx = (f, w) => Math.log(f / 20) / Math.log(1000) * w;
+  const xf = (x, w) => 20 * Math.pow(1000, Math.max(0, Math.min(1, x / w)));
+  const gy = (g, h) => h / 2 - g / EQV.range * (h / 2 - 10);
+  const yg = (y, h) => (h / 2 - y) / (h / 2 - 10) * EQV.range;
+  const fmtHz = (f) => f >= 1000 ? (Math.round(f / 100) / 10).toString().replace('.', ',') + ' kHz' : Math.round(f) + ' Hz';
+  function drawEq() {
+    const cv = $('#eq-curve'); if (!cv || !cv.offsetWidth) return;
+    const dpr = window.devicePixelRatio || 1, w = cv.offsetWidth, h = cv.offsetHeight;
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.documentElement);
+    const accent = css.getPropertyValue('--pl-accent').trim() || '#7c5cff', grid = css.getPropertyValue('--bs-border-color').trim() || '#ccc', txt = css.getPropertyValue('--bs-secondary-color').trim() || '#888';
+    c.font = '10px system-ui, sans-serif'; c.lineWidth = 1;
+    [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach(f => { const x = fx(f, w); c.strokeStyle = grid; c.globalAlpha = .6; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); c.globalAlpha = 1; c.fillStyle = txt; if (f > 20 && f < 20000) c.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), x + 2, h - 3); });
+    [-12, -6, 0, 6, 12].forEach(g => { const y = gy(g, h); c.strokeStyle = grid; c.globalAlpha = g === 0 ? 1 : .5; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); c.globalAlpha = 1; c.fillStyle = txt; c.fillText((g > 0 ? '+' : '') + g, 3, y - 2); });
+    const r = eqResponse(Math.max(120, Math.round(w / 2)));
+    const pre = EQ.on ? eqPreamp() : 0;
+    if (r.length) {
+      c.beginPath(); r.forEach((p, i) => { const x = fx(p.f, w), y = gy(Math.max(-EQV.range - 3, Math.min(EQV.range + 3, p.db)), h); if (i) c.lineTo(x, y); else c.moveTo(x, y); });
+      c.lineTo(w, gy(0, h)); c.lineTo(0, gy(0, h)); c.closePath(); c.fillStyle = accent; c.globalAlpha = EQ.on ? .14 : .06; c.fill(); c.globalAlpha = 1;
+      c.beginPath(); r.forEach((p, i) => { const x = fx(p.f, w), y = gy(Math.max(-EQV.range - 3, Math.min(EQV.range + 3, p.db)), h); if (i) c.lineTo(x, y); else c.moveTo(x, y); });
+      c.strokeStyle = accent; c.globalAlpha = EQ.on ? 1 : .4; c.lineWidth = 2.5; c.stroke(); c.globalAlpha = 1; c.lineWidth = 1;
+    }
+    EQ.bands.forEach((b, i) => {
+      const x = fx(b.f, w), y = gy(EQ_GAIN_TYPES.includes(b.t) ? b.g : 0, h), on = b.on;
+      c.beginPath(); c.arc(x, y, i === EQ.sel ? 9 : 7, 0, Math.PI * 2);
+      c.fillStyle = i === EQ.sel ? accent : (on ? css.getPropertyValue('--bs-body-bg') || '#fff' : grid); c.fill();
+      c.strokeStyle = on ? accent : txt; c.lineWidth = 2; c.stroke(); c.lineWidth = 1;
+      c.fillStyle = i === EQ.sel ? '#fff' : (on ? accent : txt); c.font = 'bold 9px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(String(i + 1), x, y + .5); c.textAlign = 'start'; c.textBaseline = 'alphabetic'; c.font = '10px system-ui, sans-serif';
+    });
+    const pi = $('#eq-pre-info'); if (pi) pi.textContent = EQ.auto ? `automaticky ${pre > -0.05 ? '0' : pre.toFixed(1).replace('.', ',')} dB` : '';
+  }
+  function eqPresetOptions() {
+    const u = eqUser();
+    return `<option value="">— Vlastné nastavenie —</option><optgroup label="Predvoľby">${Object.keys(EQ_PRESETS).map(n => `<option value="b:${esc(n)}">${esc(n)}</option>`).join('')}</optgroup>`
+      + (u.length ? `<optgroup label="Moje predvoľby">${u.map(x => `<option value="u:${esc(x.name)}">${esc(x.name)}</option>`).join('')}</optgroup>` : '');
+  }
+  function eqSyncUi(full) {
+    const box = $('#modal-eq'); if (!box) return;
+    $('#eq-on').checked = EQ.on;
+    box.classList.toggle('eq-off', !EQ.on);
+    const sel = $('#eq-preset');
+    if (full) sel.innerHTML = eqPresetOptions();
+    const u = eqUser().find(x => x.name === EQ.preset);
+    sel.value = EQ.preset ? (u ? 'u:' + EQ.preset : EQ_PRESETS[EQ.preset] ? 'b:' + EQ.preset : '') : '';
+    $('#eq-del').hidden = !u;
+    $('#eq-auto').checked = EQ.auto; $('#eq-pre').disabled = EQ.auto; $('#eq-pre').value = EQ.pre; $('#eq-pre-out').textContent = (EQ.pre > 0 ? '+' : '') + EQ.pre + ' dB';
+    // zvislé posuvníky zisku (ako grafický ekvalizér)
+    const sl = $('#eq-sliders');
+    if (full || sl.children.length !== 10) sl.innerHTML = EQ.bands.map((b, i) => `<div class="eq-band" data-i="${i}"><output></output><input type="range" min="-15" max="15" step="0.5" data-gain="${i}" aria-label="Pásmo ${i + 1}"><button type="button" class="eq-f" data-pick="${i}"></button></div>`).join('');
+    EQ.bands.forEach((b, i) => {
+      const el = sl.children[i]; const g = EQ_GAIN_TYPES.includes(b.t);
+      el.classList.toggle('sel', i === EQ.sel); el.classList.toggle('off', !b.on); el.classList.toggle('nogain', !g);
+      const inp = $('input', el); if (document.activeElement !== inp) inp.value = b.g; inp.disabled = !g || !b.on;
+      $('output', el).textContent = g ? (b.g > 0 ? '+' : '') + String(b.g).replace('.', ',') : '—';
+      $('.eq-f', el).textContent = fmtHz(b.f);
+    });
+    // editor vybraného pásma
+    const b = EQ.bands[EQ.sel];
+    $('#eq-sel-n').textContent = EQ.sel + 1;
+    $('#eq-b-on').checked = b.on;
+    $('#eq-b-type').value = b.t;
+    $('#eq-b-f').value = Math.round(Math.log(b.f / 20) / Math.log(1000) * 1000); $('#eq-b-f-out').textContent = fmtHz(b.f);
+    $('#eq-b-g').value = b.g; $('#eq-b-g-out').textContent = (b.g > 0 ? '+' : '') + String(b.g).replace('.', ',') + ' dB'; $('#eq-b-g').disabled = !EQ_GAIN_TYPES.includes(b.t);
+    $('#eq-b-q').value = Math.round(Math.log(b.q / 0.1) / Math.log(180) * 1000); $('#eq-b-q-out').textContent = b.q.toFixed(2).replace('.', ',');
+    drawEq();
+  }
+  function eqChanged(keepPreset) { if (!keepPreset) EQ.preset = ''; ensureEq(); eqSyncUi(false); }
+  function eqLoad(val) {
+    if (!val) return;
+    if (val.startsWith('b:')) { const n = val.slice(2); EQ.bands = eqFromGains(EQ_PRESETS[n] || []); EQ.preset = n; EQ.auto = true; }
+    else if (val.startsWith('u:')) { const u = eqUser().find(x => x.name === val.slice(2)); if (!u) return; EQ.bands = JSON.parse(JSON.stringify(u.bands)); EQ.pre = +u.pre || 0; EQ.auto = u.auto !== false; EQ.preset = u.name; }
+    if (!EQ.on) EQ.on = true;
+    ensureEq(); eqSyncUi(false);
+  }
+  async function eqSave() {
+    const name = await promptDlg('Uložiť predvoľbu ekvalizéra', EQ.preset && !EQ_PRESETS[EQ.preset] ? EQ.preset : '', 'Uložiť');
+    if (!name) { bootstrap.Modal.getOrCreateInstance('#modal-eq').show(); return; }
+    const n = name.slice(0, 40);
+    const list = eqUser().filter(x => x.name !== n).concat([{ name: n, bands: JSON.parse(JSON.stringify(EQ.bands)), pre: EQ.pre, auto: EQ.auto }]).slice(-40);
+    S.prefs.eqUser = list; savePrefs(); EQ.preset = n; applyEq();
+    P.toast(`Predvoľba „${n}“ uložená – nájdete ju aj na iných zariadeniach`, 'success');
+    openEq();
+  }
+  async function eqDelete() {
+    const n = EQ.preset; if (!eqUser().some(x => x.name === n)) return;
+    S.prefs.eqUser = eqUser().filter(x => x.name !== n); savePrefs(); EQ.preset = ''; applyEq(); eqSyncUi(true);
+    P.toast(`Predvoľba „${n}“ zmazaná`);
   }
   function openEq() {
-    const sel = $('#eq-preset');
-    sel.innerHTML = '<option value="">Vlastné</option>' + Object.keys(EQ_PRESETS).map(n => `<option>${esc(n)}</option>`).join('');
-    const match = Object.entries(EQ_PRESETS).find(([, g]) => g.every((v, i) => v === EQ.gains[i]));
-    sel.value = match ? match[0] : '';
-    $('#eq-on').checked = EQ.on;
-    const labels = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
-    $('#eq-bands').innerHTML = EQ_BANDS.map((f, i) => `<div class="eq-band"><output>${EQ.gains[i] > 0 ? '+' : ''}${EQ.gains[i]}</output>
-      <input type="range" min="-12" max="12" step="1" value="${EQ.gains[i]}" data-band="${i}" aria-label="${labels[i]}"><small>${labels[i]}</small></div>`).join('');
+    EQ.sel = Math.min(9, Math.max(0, EQ.sel || 0));
     bootstrap.Modal.getOrCreateInstance('#modal-eq').show();
+    eqSyncUi(true);
   }
-  $('#eq-on').addEventListener('change', (e) => { EQ.on = e.target.checked; ensureEq(); });
-  $('#eq-preset').addEventListener('change', (e) => {
-    const g = EQ_PRESETS[e.target.value]; if (!g) return;
-    EQ.gains = g.slice();
-    $$('#eq-bands input').forEach((inp, i) => { inp.value = g[i]; inp.previousElementSibling.textContent = (g[i] > 0 ? '+' : '') + g[i]; });
-    ensureEq();
-  });
-  $('#eq-bands').addEventListener('input', (e) => {
-    const i = +e.target.dataset.band; if (isNaN(i)) return;
-    EQ.gains[i] = +e.target.value;
-    e.target.previousElementSibling.textContent = (EQ.gains[i] > 0 ? '+' : '') + EQ.gains[i];
-    $('#eq-preset').value = '';
-    ensureEq();
-  });
+  (function bindEq() {
+    const m = $('#modal-eq'); if (!m) return;
+    $('#eq-b-type').innerHTML = Object.entries(EQ_TYPES).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+    m.addEventListener('shown.bs.modal', () => eqSyncUi(false));
+    $('#eq-on').addEventListener('change', (e) => { EQ.on = e.target.checked; ensureEq(); eqSyncUi(false); });
+    $('#eq-preset').addEventListener('change', (e) => eqLoad(e.target.value));
+    $('#eq-save').addEventListener('click', () => { bootstrap.Modal.getOrCreateInstance('#modal-eq').hide(); setTimeout(eqSave, 250); });
+    $('#eq-del').addEventListener('click', eqDelete);
+    $('#eq-reset').addEventListener('click', () => { EQ.bands = eqFromGains([]); EQ.preset = 'Plochý'; EQ.auto = true; EQ.pre = 0; ensureEq(); eqSyncUi(false); });
+    $('#eq-auto').addEventListener('change', (e) => { EQ.auto = e.target.checked; if (!EQ.auto) EQ.pre = Math.round(eqPreamp()); eqChanged(true); });
+    $('#eq-pre').addEventListener('input', (e) => { EQ.pre = +e.target.value; eqChanged(true); });
+    $('#eq-sliders').addEventListener('input', (e) => { const i = +e.target.dataset.gain; if (isNaN(i)) return; EQ.bands[i].g = +e.target.value; EQ.sel = i; eqChanged(); });
+    $('#eq-sliders').addEventListener('click', (e) => { const b = e.target.closest('[data-pick], .eq-band'); if (!b) return; EQ.sel = +(b.dataset.pick ?? b.dataset.i); eqSyncUi(false); });
+    $('#eq-prev').addEventListener('click', () => { EQ.sel = (EQ.sel + 9) % 10; eqSyncUi(false); });
+    $('#eq-next').addEventListener('click', () => { EQ.sel = (EQ.sel + 1) % 10; eqSyncUi(false); });
+    const band = () => EQ.bands[EQ.sel];
+    $('#eq-b-on').addEventListener('change', (e) => { band().on = e.target.checked; eqChanged(); });
+    $('#eq-b-type').addEventListener('change', (e) => { band().t = e.target.value; eqChanged(); });
+    $('#eq-b-f').addEventListener('input', (e) => { const f = 20 * Math.pow(1000, e.target.value / 1000); band().f = Math.round(f < 1000 ? f : f / 10) * (f < 1000 ? 1 : 10); eqChanged(); });
+    $('#eq-b-g').addEventListener('input', (e) => { band().g = +e.target.value; eqChanged(); });
+    $('#eq-b-q').addEventListener('input', (e) => { band().q = Math.round(0.1 * Math.pow(180, e.target.value / 1000) * 100) / 100; eqChanged(); });
+    $('#eq-b-reset').addEventListener('click', () => { EQ.bands[EQ.sel] = eqDefaultBand(EQ.sel); eqChanged(); });
+    // ťahanie bodov priamo v krivke: vodorovne = frekvencia, zvisle = zisk, koliesko = šírka (Q)
+    const cv = $('#eq-curve'); let drag = null;
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height }; };
+    cv.addEventListener('pointerdown', (e) => {
+      const p = pos(e); let best = -1, bd = 1e9;
+      EQ.bands.forEach((b, i) => { const d = Math.hypot(fx(b.f, p.w) - p.x, gy(EQ_GAIN_TYPES.includes(b.t) ? b.g : 0, p.h) - p.y); if (d < bd) { bd = d; best = i; } });
+      if (best < 0 || bd > 28) return;
+      EQ.sel = best; drag = { id: e.pointerId }; cv.setPointerCapture(e.pointerId); e.preventDefault(); eqSyncUi(false);
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const p = pos(e), b = EQ.bands[EQ.sel];
+      b.f = Math.round(xf(p.x, p.w)); if (b.f >= 1000) b.f = Math.round(b.f / 10) * 10;
+      if (EQ_GAIN_TYPES.includes(b.t)) b.g = Math.max(-15, Math.min(15, Math.round(yg(p.y, p.h) * 2) / 2));
+      eqChanged();
+    });
+    const up = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); const b = EQ.bands[EQ.sel]; b.q = Math.max(0.1, Math.min(18, Math.round(b.q * (e.deltaY < 0 ? 1.12 : 1 / 1.12) * 100) / 100)); eqChanged(); }, { passive: false });
+    window.addEventListener('resize', () => { if (m.classList.contains('show')) drawEq(); });
+    updateEqBtn();
+  })();
+  window.PlayerEq = { state: () => JSON.parse(JSON.stringify({ on: EQ.on, preset: EQ.preset, pre: eqPreamp(), bands: EQ.bands })), presets: () => Object.keys(EQ_PRESETS), filters: () => (Engine && Engine.filters || []).map(f => ({ t: f.type, f: Math.round(f.frequency.value), g: Math.round(f.gain.value * 10) / 10, q: Math.round(f.Q.value * 100) / 100 })) };
 
   if (window.PlayerAudio) window.PlayerAudio.configure(() => ({ vu: S.prefs.vu, vuColors: S.prefs.vuColors, an: S.prefs.an }), () => !audio.paused);
 
@@ -2443,6 +2632,7 @@
   // ------------------------------------------------------------------ router a pohľady
   const route = { name: '', arg: '' };
   let currentList = [];
+  let lastList = { ids: [], title: '' }, prevRouteName = '';
   const visibleTrackIds = () => currentList.map(t => t.id);
   let viewTitle = '';
   const currentViewTitle = () => viewTitle;
@@ -2480,6 +2670,8 @@
     if (!S.loaded) return;
     const view = $('#view');
     const q = $('#search').value.trim();
+    if (currentList.length && prevRouteName !== 'notes') lastList = { ids: currentList.map(t => t.id), title: viewTitle || '' };
+    prevRouteName = route.name;
     currentList = [];
     const searching = q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name);
     $('.main').classList.toggle('dock-route', !!searching || DOCK_ROUTES.includes(route.name));
@@ -2685,9 +2877,25 @@
       });
     },
     notes(view) {
-      const list = sortTracks(S.tracks.filter(t => t.note), 'artist');
+      // poradie poznámok: ako hrá fronta / ako v naposledy otvorenom zozname / interpret / názov
+      const all = S.tracks.filter(t => t.note);
+      const mode = ['play', 'list', 'artist', 'title'].includes(S.prefs.noteOrder) ? S.prefs.noteOrder : 'play';
+      const byOrder = (ids) => { const seen = new Set(), out = []; ids.forEach(id => { const t = T(id); if (t && t.note && !seen.has(id)) { seen.add(id); out.push(t); } }); return out; };
+      let list, src = '';
+      if (mode === 'play' && S.queue.length) {
+        // od práve hranej skladby ďalej, potom tie, čo už hrali
+        const q = S.qi >= 0 ? S.queue.slice(S.qi).concat(S.queue.slice(0, S.qi)) : S.queue;
+        list = byOrder(q); src = S.context ? `podľa toho, čo hrá: ${S.context}` : 'podľa poradia vo fronte';
+      } else if ((mode === 'play' || mode === 'list') && lastList.ids.length) {
+        list = byOrder(lastList.ids); src = `podľa zoznamu ${lastList.title ? '„' + lastList.title + '“' : ''}`.trim();
+      }
+      if (list) { const inList = new Set(list.map(t => t.id)); const rest = sortTracks(all.filter(t => !inList.has(t.id)), 'artist'); list = list.concat(rest); }
+      else { list = sortTracks(all, mode === 'title' ? 'title' : 'artist'); src = mode === 'title' ? 'podľa názvu' : 'podľa interpreta'; }
       viewTitle = 'Poznámky'; currentList = list;
-      view.innerHTML = headerHtml({ title: 'Poznámky', sub: `${list.length} ${plural(list.length, 'skladba má', 'skladby majú', 'skladieb má')} poznámky` }) + '<div id="list"></div>';
+      const sel = `<label class="small d-inline-flex align-items-center gap-2 mb-2">Poradie<select class="form-select form-select-sm w-auto" data-pref="noteOrder" data-rerender>
+        <option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="list">Podľa naposledy otvoreného zoznamu</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>`;
+      view.innerHTML = headerHtml({ title: 'Poznámky', sub: `${list.length} ${plural(list.length, 'skladba má', 'skladby majú', 'skladieb má')} poznámky · ${esc(src)}` }) + sel + '<div id="list"></div>';
+      bindPrefs(view);
       trackList($('#list', view), list, { context: 'Poznámky', empty: '<div class="empty"><i class="bi bi-journal-richtext"></i><p>Ku každej skladbe si môžete písať poznámky s obrázkami – v menu <i class="bi bi-three-dots-vertical"></i> pri skladbe zvoľte „Pridať poznámky“.</p></div>' });
     },
     visualizer(view) { renderVisualizer(view); },
@@ -3908,35 +4116,160 @@
   }
 
   // ------------------------------------------------------------------ nastavenia
+  /** Nastavenia rozdelené do kategórií + vyhľadávanie. */
+  function setupSettingsNav(view) {
+    let tab = 'look';
+    try { tab = localStorage.getItem('player.setTab') || 'look'; } catch (e) { /* ignore */ }
+    if (S.offerPasskey) tab = 'account';
+    const secs = $$('.set-sec', view);
+    if (!secs.some(x => x.dataset.sec === tab)) tab = 'look';
+    const show = () => {
+      const q = norm($('#set-q', view).value.trim());
+      view.querySelector('.set-layout').classList.toggle('searching', !!q);
+      $$('[data-set-tab]', view).forEach(b => { b.classList.toggle('active', !q && b.dataset.setTab === tab); b.setAttribute('aria-current', !q && b.dataset.setTab === tab ? 'true' : 'false'); });
+      let any = false;
+      secs.forEach(sec => {
+        if (!q) { sec.hidden = sec.dataset.sec !== tab; sec.querySelectorAll('.set-hide').forEach(el => el.classList.remove('set-hide')); return; }
+        let secHit = false;
+        sec.querySelectorAll('.set-card').forEach(card => {
+          const title = norm(card.querySelector('h2') ? card.querySelector('h2').textContent : '');
+          const rows = card.querySelectorAll('.form-check, .guard-row, label.small, .row > [class*="col"]');
+          let hit = title.includes(q) || norm(sec.getAttribute('aria-label')).includes(q);
+          rows.forEach(r => { const m = hit || norm(r.textContent).includes(q); r.classList.toggle('set-hide', !m); });
+          if (!hit) hit = [...rows].some(r => !r.classList.contains('set-hide')) || norm(card.textContent).includes(q);
+          if (hit && !rows.length) hit = norm(card.textContent).includes(q);
+          card.classList.toggle('set-hide', !hit);
+          if (hit) { secHit = true; if (![...rows].some(r => !r.classList.contains('set-hide'))) rows.forEach(r => r.classList.remove('set-hide')); }
+        });
+        sec.hidden = !secHit; any = any || secHit;
+      });
+      view.querySelector('.set-none').hidden = !q || any;
+    };
+    view.querySelector('.set-nav').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-set-tab]'); if (!b) return;
+      tab = b.dataset.setTab; $('#set-q', view).value = '';
+      try { localStorage.setItem('player.setTab', tab); } catch (err) { /* ignore */ }
+      show();
+      b.scrollIntoView({ block: 'nearest', inline: 'center' });
+      if (window.innerWidth < 992) view.querySelector('.set-body').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+    $('#set-q', view).addEventListener('input', show);
+    show();
+  }
+  // ------------------------------------------------------------------ profily nastavení (uložené v účte na webe)
+  const PROFILE_SKIP = ['smart', 'folders', 'inFolder', 'plTree', 'plOrder', 'trackEnd', 'eqUser'];
+  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab'];
+  function profileSnapshot() {
+    const prefs = JSON.parse(JSON.stringify(S.prefs));
+    PROFILE_SKIP.forEach(k => delete prefs[k]);
+    if (prefs.protect) delete prefs.protect.pin;
+    const ls = {};
+    PROFILE_LS.forEach(k => { try { const v = localStorage.getItem(k); if (v !== null) ls[k] = v; } catch (e) { /* ignore */ } });
+    return {
+      v: 1, savedAt: new Date().toISOString(), device: guessDevice(), prefs, ls,
+      player: { vol: audio.volume, muted: audio.muted, shuffle: S.shuffle, repeat: S.repeat, rate: S.rate || 1, sort: S.sort },
+      ui: { sideMini: document.body.classList.contains('side-mini') }
+    };
+  }
+  async function profileApply(data) {
+    if (!data || typeof data !== 'object' || !data.prefs) throw new Error('Profil je poškodený.');
+    const keep = {}; PROFILE_SKIP.forEach(k => { keep[k] = S.prefs[k]; });
+    const pin = S.prefs.protect ? S.prefs.protect.pin : '';
+    const next = mergePrefs(PREF_DEFAULTS, data.prefs);
+    Object.assign(next, keep);
+    next.protect.pin = pin || '';
+    if (next.protect.on && pin) next.protect.on = !!S.prefs.protect.on; // zámok s PIN-om nezapínať/nevypínať cudzím profilom
+    S.prefs = next;
+    try {
+      PROFILE_LS.forEach(k => { if (data.ls && typeof data.ls[k] === 'string') localStorage.setItem(k, data.ls[k]); else localStorage.removeItem(k); });
+      const st = loadState() || {};
+      const pl = data.player || {};
+      ['vol', 'muted', 'shuffle', 'repeat', 'rate', 'sort'].forEach(k => { if (k in pl) st[k] = pl[k]; });
+      if (pl.vol !== undefined) { audio.volume = Math.min(1, Math.max(0, +pl.vol || 0)); audio.muted = !!pl.muted; }
+      if (st.queue) localStorage.setItem(STORE_KEY, JSON.stringify(Object.assign({}, st, { pos: audio.currentTime || st.pos || 0 })));
+      localStorage.setItem(PREFS_KEY, JSON.stringify(S.prefs));
+    } catch (e) { /* ignore */ }
+    clearTimeout(prefsTimer); prefsTimer = null;
+    await P.api('prefs_save', { prefs: S.prefs });
+  }
+  async function loadProfiles(view) {
+    const box = $('#prof-list', view); if (!box) return;
+    let r; try { r = await P.api('profiles'); } catch (e) { box.innerHTML = `<li class="list-group-item small text-body-secondary">${esc(e.message)}</li>`; return; }
+    if (!box.isConnected) return;
+    const fmt = (d) => { try { return new Date(d.replace(' ', 'T')).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return d; } };
+    box.innerHTML = r.profiles.length ? r.profiles.map(x => `<li class="list-group-item prof-row" data-prof="${x.id}">
+        <div class="prof-info"><div class="fw-semibold text-truncate"><i class="bi bi-person-badge"></i> ${esc(x.name)}</div><div class="small text-body-secondary">Uložené ${esc(fmt(x.updated_at))}</div></div>
+        <div class="prof-btns">
+          <button type="button" class="btn btn-sm btn-primary btn-pill" data-prof-act="load"><i class="bi bi-cloud-download"></i> Načítať</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-prof-act="overwrite" title="Prepísať aktuálnymi nastaveniami"><i class="bi bi-arrow-repeat"></i> Prepísať</button>
+          <button type="button" class="btn btn-icon btn-sm" data-prof-act="rename" title="Premenovať" aria-label="Premenovať"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-icon btn-sm text-danger" data-prof-act="delete" title="Zmazať" aria-label="Zmazať"><i class="bi bi-trash"></i></button>
+        </div></li>`).join('') : '<li class="list-group-item small text-body-secondary">Zatiaľ nemáte uložený žiadny profil.</li>';
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-prof-act]'); if (!b) return;
+      const row = b.closest('[data-prof]'), id = +row.dataset.prof, p0 = r.profiles.find(x => x.id === id); if (!p0) return;
+      const act = b.dataset.profAct;
+      try {
+        if (act === 'load') {
+          if (!await confirmDlg(`Načítať profil „${p0.name}“?`, 'Aktuálne nastavenia vzhľadu, prehrávania, ochrany, ekvalizéra a rozloženia okien sa nahradia nastaveniami z profilu. Stránka sa potom obnoví.', 'Načítať')) return;
+          b.disabled = true;
+          const { profile } = await P.api('profile_get', undefined, { query: { id } });
+          await profileApply(profile.data);
+          try { sessionStorage.setItem('player.profLoaded', p0.name); } catch (err) { /* ignore */ }
+          location.reload();
+        } else if (act === 'overwrite') {
+          if (!await confirmDlg(`Prepísať profil „${p0.name}“?`, 'Profil sa nahradí tým, ako máte prehrávač nastavený teraz.', 'Prepísať')) return;
+          await P.api('profile_save', { id, name: p0.name, data: profileSnapshot() }, { noQueue: true });
+          P.toast(`Profil „${p0.name}“ prepísaný`, 'success'); loadProfiles(view);
+        } else if (act === 'rename') {
+          const name = await promptDlg('Premenovať profil', p0.name, 'Uložiť'); if (!name || name === p0.name) return;
+          const { profile } = await P.api('profile_get', undefined, { query: { id } });
+          await P.api('profile_save', { id, name: name.slice(0, 80), data: profile.data }, { noQueue: true });
+          loadProfiles(view);
+        } else if (act === 'delete') {
+          if (!await confirmDlg(`Zmazať profil „${p0.name}“?`, 'Profil sa natrvalo odstráni z vášho účtu.', 'Zmazať')) return;
+          await P.api('profile_delete', { id }, { noQueue: true });
+          P.toast(`Profil „${p0.name}“ zmazaný`); loadProfiles(view);
+        }
+      } catch (err) { b.disabled = false; P.toast(err.message, 'danger'); }
+    };
+    const add = $('#prof-add', view), inp = $('#prof-name', view);
+    add.onclick = async () => {
+      const name = inp.value.trim();
+      if (!name) { inp.focus(); P.toast('Zadajte názov profilu', 'warning'); return; }
+      const same = r.profiles.find(x => x.name.toLowerCase() === name.toLowerCase());
+      if (same && !await confirmDlg(`Profil „${same.name}“ už existuje`, 'Prepísať ho aktuálnymi nastaveniami?', 'Prepísať')) return;
+      add.disabled = true;
+      try {
+        await P.api('profile_save', { id: same ? same.id : 0, name, data: profileSnapshot() }, { noQueue: true });
+        inp.value = ''; P.toast(`Profil „${name}“ uložený na web`, 'success'); loadProfiles(view);
+      } catch (err) { P.toast(err.message, 'danger'); }
+      add.disabled = false;
+    };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } };
+  }
+  try { const n = sessionStorage.getItem('player.profLoaded'); if (n) { sessionStorage.removeItem('player.profLoaded'); setTimeout(() => P.toast(`Profil „${n}“ načítaný`, 'success'), 800); } } catch (e) { /* ignore */ }
   async function renderSettings(view) {
     viewTitle = 'Nastavenia';
     const totalSize = S.tracks.reduce((a, t) => a + t.size, 0), totalDur = S.tracks.reduce((a, t) => a + (t.duration || 0), 0);
     view.innerHTML = headerHtml({ title: 'Nastavenia', sub: esc(USER.username) }) + `
-      <div class="row g-3">
-        <div class="col-lg-6">
-          <div class="card"><div class="card-body">
-            <h2 class="h5"><i class="bi bi-fingerprint"></i> Prihlásenie odtlačkom prsta</h2>
-            <p class="small text-body-secondary">Používa passkeys (WebAuthn): odtlačok prsta, Face ID, Windows Hello alebo bezpečnostný kľúč. Funguje len cez HTTPS.</p>
-            ${S.offerPasskey ? '<div class="alert alert-info small py-2">Účet je vytvorený 🎉 Pridajte si teraz odtlačok prsta, nabudúce sa prihlásite jedným dotykom.</div>' : ''}
-            <div id="wa-msg"></div>
-            <div class="input-group mb-3"><input class="form-control" id="wa-name" placeholder="Názov zariadenia" value="${esc(guessDevice())}"><button class="btn btn-primary" id="wa-add"><i class="bi bi-plus-lg"></i> Pridať</button></div>
-            <ul class="list-group" id="wa-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
+      <div class="set-layout">
+        <nav class="set-nav" aria-label="Kategórie nastavení">
+          <div class="set-search"><i class="bi bi-search"></i><input type="search" class="form-control form-control-sm" id="set-q" placeholder="Hľadať v nastaveniach" autocomplete="off"></div>
+          <div class="set-nav-list"><button type="button" class="set-nav-btn" data-set-tab="profiles"><i class="bi bi-collection"></i><span>Profily</span></button><button type="button" class="set-nav-btn" data-set-tab="look"><i class="bi bi-palette"></i><span>Vzhľad</span></button><button type="button" class="set-nav-btn" data-set-tab="play"><i class="bi bi-play-circle"></i><span>Prehrávanie</span></button><button type="button" class="set-nav-btn" data-set-tab="notes"><i class="bi bi-journal-text"></i><span>Poznámky a texty</span></button><button type="button" class="set-nav-btn" data-set-tab="visual"><i class="bi bi-soundwave"></i><span>Vizualizácia</span></button><button type="button" class="set-nav-btn" data-set-tab="protect"><i class="bi bi-shield-check"></i><span>Ochrana</span></button><button type="button" class="set-nav-btn" data-set-tab="account"><i class="bi bi-person-lock"></i><span>Účet a zabezpečenie</span></button><button type="button" class="set-nav-btn" data-set-tab="data"><i class="bi bi-database"></i><span>Knižnica a záloha</span></button><button type="button" class="set-nav-btn" data-set-tab="keys"><i class="bi bi-keyboard"></i><span>Klávesové skratky</span></button></div>
+        </nav>
+        <div class="set-body">
+        <section class="set-sec" data-sec="profiles" aria-label="Profily"><h2 class="set-sec-title"><i class="bi bi-collection"></i> Profily</h2><div class="set-grid">
+          <div class="card set-card set-card-wide"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-collection"></i> Profily nastavení</h2>
+            <p class="small text-body-secondary">Profil uloží do vášho účtu na webe celé nastavenie prehrávača: vzhľad a tému, prehrávanie, ochranu, ekvalizér, vizualizáciu, poznámky, hlasitosť a rozloženie okien (šírka a zbalenie bočného panela, pripnutý analyzátor, otvorené zložky, panel poznámok…). Načítať ho môžete kedykoľvek aj na inom zariadení.</p>
+            <div class="input-group mb-2"><input class="form-control" id="prof-name" placeholder="Názov profilu, napr. Doma, Auto, Večierok" maxlength="80"><button type="button" class="btn btn-primary" id="prof-add"><i class="bi bi-cloud-upload"></i> Uložiť aktuálne</button></div>
+            <ul class="list-group" id="prof-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
+            <div class="small text-body-secondary mt-2"><i class="bi bi-info-circle"></i> Playlisty, zložky, obľúbené, poznámky ani PIN sa načítaním profilu nezmenia.</div>
           </div></div>
-          <div class="card mt-3"><div class="card-body">
-            <h2 class="h5"><i class="bi bi-share"></i> Zdieľané odkazy</h2>
-            <ul class="list-group" id="share-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
-          </div></div>
-          <div class="card mt-3"><div class="card-body">
-            <div class="d-flex justify-content-between align-items-center gap-2 mb-2 flex-wrap">
-              <h2 class="h5 mb-0"><i class="bi bi-phone"></i> Prihlásené zariadenia</h2>
-              <button class="btn btn-sm btn-outline-danger" id="sess-others"><i class="bi bi-box-arrow-right"></i> Odhlásiť všetky ostatné</button>
-            </div>
-            <p class="small text-body-secondary mb-2" id="sess-info"></p>
-            <ul class="list-group" id="sess-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
-          </div></div>
-        </div>
-        <div class="col-lg-6">
-          <div class="card mb-3"><div class="card-body">
+        </div></section>
+        <section class="set-sec" data-sec="look" aria-label="Vzhľad"><h2 class="set-sec-title"><i class="bi bi-palette"></i> Vzhľad</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-palette"></i> Vzhľad</h2>
             <div class="theme-switch theme-switch-lg mb-2" role="group" aria-label="Téma">
               <button type="button" data-set-theme="light"><i class="bi bi-sun"></i> Svetlá</button>
@@ -3961,7 +4294,9 @@
               <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-action="tour"><i class="bi bi-signpost-2"></i> Sprievodca aplikáciou</button><button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-action="cmdk"><i class="bi bi-command"></i> Rýchle príkazy (Ctrl+K)</button></div>
             </div>
           </div></div>
-          <div class="card mb-3"><div class="card-body">
+        </div></section>
+        <section class="set-sec" data-sec="play" aria-label="Prehrávanie"><h2 class="set-sec-title"><i class="bi bi-play-circle"></i> Prehrávanie</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-play-circle"></i> Prehrávanie</h2>
             <label class="small w-100 mb-2">Po skončení každej skladby<select class="form-select" data-pref="afterTrack">${Object.keys(AFTER_SHORT).map(k => `<option value="${k}">${esc(afterLabel(k))}</option>`).join('')}</select></label>
             <label class="small w-100 mb-2">Keď dohrá posledná skladba<select class="form-select" data-pref="endAction">${Object.entries(END_ACTIONS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
@@ -3976,32 +4311,25 @@
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-skip" data-pref="skipUnsupported"><label class="form-check-label" for="pf-skip">Preskakovať skladby, ktoré sa nedajú prehrať</label></div>
             <p class="small text-body-secondary mt-2 mb-0">Tlačidlo <i class="bi bi-repeat"></i> „Opakovať všetko“ má prednosť pred týmto nastavením.</p>
           </div></div>
-          <div class="card mb-3"><div class="card-body">
-            <h2 class="h5"><i class="bi bi-shield-check"></i> Ochrana prehrávania</h2>
-            <p class="small text-body-secondary">Pre každú funkciu si vyberte, či sa má vykonať hneď, opýtať sa, alebo byť zakázaná.</p>
-            <label class="small w-100 mb-2">Ochrana platí<select class="form-select form-select-sm" data-pref="guards.when"><option value="playing">Len keď hrá hudba</option><option value="always">Vždy (aj keď je pauza)</option></select></label>
-            <div class="guard-list">
-              <div class="guard-row"><div><div class="fw-semibold">Pauza / zastavenie</div></div><select class="form-select form-select-sm" data-pref="guards.stop"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
-              <div class="guard-row"><div><div class="fw-semibold">Preskočenie skladby</div><div class="small text-body-secondary">Ďalšia / predchádzajúca</div></div><select class="form-select form-select-sm" data-pref="guards.skip"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
-              <div class="guard-row"><div><div class="fw-semibold">Pretáčanie</div><div class="small text-body-secondary">Posuvník a šípky na klávesnici</div></div><select class="form-select form-select-sm" data-pref="guards.seek"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
-              <div class="guard-row"><div><div class="fw-semibold">Ťuknutie na inú skladbu</div><div class="small text-body-secondary">V zoznamoch, albumoch, playlistoch</div></div><select class="form-select form-select-sm" data-pref="guards.tap"><option value="allow">Prehrať hneď</option><option value="queue">Zaradiť ako ďalšiu (2× ťuk = prehrať)</option><option value="double">Prehrať až na dvojité ťuknutie</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
-              <div class="guard-row"><div><div class="fw-semibold">Tlačidlá na slúchadlách a zamknutej obrazovke</div></div><select class="form-select form-select-sm" data-pref="guards.media"><option value="allow">Povoliť</option><option value="block">Ignorovať</option></select></div>
-              <div class="guard-row"><div><div class="fw-semibold">Tlačidlo Späť (zatvorenie aplikácie)</div><div class="small text-body-secondary">Okná a stránky prehrávača zatvára vždy</div></div><select class="form-select form-select-sm" data-pref="guards.back"><option value="allow">Zavrieť hneď</option><option value="double">Stlačiť 2× na zatvorenie</option><option value="block">Nezatvárať</option></select></div>
-              <div class="guard-row"><div><div class="fw-semibold">Zatvorenie karty / obnovenie stránky</div><div class="small text-body-secondary">Text otázky určuje prehliadač</div></div><select class="form-select form-select-sm" data-pref="guards.close"><option value="allow">Bez potvrdenia</option><option value="confirm">Opýtať sa</option></select></div>
-            </div>
-            <div class="alert alert-secondary small mt-3 mb-0"><i class="bi bi-lock-fill"></i> <b>Zámok</b> v pásiku nad prehrávačom navyše jedným klikom zamkne všetko naraz (pauzu, preskočenie, pretáčanie, Späť). Odomknete ho podržaním.
-              <div class="form-check form-switch mt-2 mb-0"><input class="form-check-input" type="checkbox" id="pf-lock" data-pref="protect.on"${PROT().on && PROT().pin ? ' disabled' : ''}><label class="form-check-label" for="pf-lock">Zámok zapnutý${PROT().on && PROT().pin ? ' <span class="text-body-secondary">(odomknete ťuknutím na zámok a PIN)</span>' : ''}</label></div>
-              <div class="form-check form-switch mt-1 mb-0"><input class="form-check-input" type="checkbox" id="pf-kiosk" data-pref="protect.kiosk"><label class="form-check-label" for="pf-kiosk">Pri zamknutí skryť menu, nastavenia a úpravy (režim kiosk)</label></div>
-              <div class="d-flex flex-wrap align-items-center gap-2 mt-2"><span>PIN na odomknutie: <b>${PROT().pin ? 'nastavený' : 'nie je'}</b></span>
-                <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-action="pin-set"><i class="bi bi-key"></i> ${PROT().pin ? 'Zmeniť PIN' : 'Nastaviť PIN'}</button>
-                ${PROT().pin ? '<button type="button" class="btn btn-sm btn-outline-danger btn-pill" data-action="pin-clear">Zrušiť PIN</button>' : ''}</div></div>
-            <h3 class="h6 mt-3"><i class="bi bi-life-preserver"></i> Odolnosť prehrávania</h3>
-            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-autoresume" data-pref="autoResume"><label class="form-check-label" for="pf-autoresume">Pokračovať po prerušení (telefonát, odpojené slúchadlá, iná aplikácia)</label></div>
-            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-watchdog" data-pref="watchdog"><label class="form-check-label" for="pf-watchdog">Strážca – keď sa skladba zasekne alebo vypadne internet, obnoviť ju alebo pokračovať uloženou skladbou</label></div>
-            <label class="small w-100 mt-2">Obrazovka nezhasne<select class="form-select form-select-sm" data-pref="wakeLock"><option value="off">Nie (podľa telefónu)</option><option value="np">Keď je otvorený celoobrazovkový prehrávač</option><option value="playing">Keď hrá hudba</option><option value="always">Vždy, keď je aplikácia otvorená</option></select></label>
-            ${'wakeLock' in navigator ? '' : '<div class="small text-body-secondary">Tento prehliadač nedovoľuje držať obrazovku zapnutú.</div>'}
+          <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-sliders2-vertical"></i> Ekvalizér</h2>
+            <p class="small text-body-secondary">10-pásmový parametrický ekvalizér s 28 predvoľbami a vlastnými predvoľbami.</p>
+            <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-action="equalizer"><i class="bi bi-sliders2-vertical"></i> Otvoriť ekvalizér</button>
           </div></div>
-          <div class="card mb-3"><div class="card-body">
+        </div></section>
+        <section class="set-sec" data-sec="notes" aria-label="Poznámky a texty"><h2 class="set-sec-title"><i class="bi bi-journal-text"></i> Poznámky a texty</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-journal-text"></i> Poznámky a texty piesní</h2>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note" data-pref="noteAuto"><label class="form-check-label" for="pf-note">Hneď zobraziť poznámky k hranej skladbe</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-lyr" data-pref="lyricsAuto"><label class="form-check-label" for="pf-lyr">Zobrazovať text piesne (pri .lrc sa zvýrazňuje spievaný riadok)</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-next" data-pref="noteNext"><label class="form-check-label" for="pf-note-next">Zobraziť dopredu aj poznámku nasledujúcej skladby</label></div>
+            <label class="small w-100 mt-1">Prepnúť na poznámku nasledujúcej skladby<select class="form-select form-select-sm" data-pref="noteAhead" data-num><option value="0">Neprepínať automaticky</option><option value="10">10 s pred koncom</option><option value="20">20 s pred koncom</option><option value="30">30 s pred koncom</option><option value="60">1 min pred koncom</option></select></label>
+            <label class="small w-100 mt-2">Poradie na stránke Poznámky<select class="form-select form-select-sm" data-pref="noteOrder"><option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="list">Podľa naposledy otvoreného zoznamu</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>
+            <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#notes"><i class="bi bi-journal-richtext"></i> Všetky poznámky</a>
+          </div></div>
+        </div></section>
+        <section class="set-sec" data-sec="visual" aria-label="Vizualizácia"><h2 class="set-sec-title"><i class="bi bi-soundwave"></i> Vizualizácia</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-soundwave"></i> VU meter a analyzátor</h2>
             <div class="row g-2">
               <div class="col-6"><label class="small w-100">VU meter<select class="form-select form-select-sm" data-pref="vu"><option value="off">Vypnutý</option><option value="led">LED</option><option value="bar">Plynulý pás</option><option value="needle">Ručičkový (analógový)</option></select></label></div>
@@ -4010,13 +4338,60 @@
             <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-anlist" data-pref="an.list"><label class="form-check-label" for="pf-anlist">Analyzátor a VU meter nad zoznamom skladieb</label></div>
             <label class="small w-100 mt-1">Výška vizualizácie nad skladbami<select class="form-select form-select-sm" data-pref="an.listSize"><option value="s">Nízka</option><option value="m">Stredná</option><option value="l">Vysoká</option></select></label>
             <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-annp" data-pref="an.np"><label class="form-check-label" for="pf-annp">Analyzátor v celoobrazovkovom prehrávači</label></div>
-            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-note" data-pref="noteAuto"><label class="form-check-label" for="pf-note">Hneď zobraziť poznámky k hranej skladbe</label></div>
-            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-lyr" data-pref="lyricsAuto"><label class="form-check-label" for="pf-lyr">Zobrazovať text piesne (pri .lrc sa zvýrazňuje spievaný riadok)</label></div>
-            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-next" data-pref="noteNext"><label class="form-check-label" for="pf-note-next">Zobraziť dopredu aj poznámku nasledujúcej skladby</label></div>
-            <label class="small w-100 mt-1">Prepnúť na poznámku nasledujúcej skladby<select class="form-select form-select-sm" data-pref="noteAhead" data-num><option value="0">Neprepínať automaticky</option><option value="10">10 s pred koncom</option><option value="20">20 s pred koncom</option><option value="30">30 s pred koncom</option><option value="60">1 min pred koncom</option></select></label>
             <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#visualizer"><i class="bi bi-sliders"></i> Ďalšie nastavenia analyzátora</a>
           </div></div>
-          <div class="card mb-3"><div class="card-body">
+        </div></section>
+        <section class="set-sec" data-sec="protect" aria-label="Ochrana"><h2 class="set-sec-title"><i class="bi bi-shield-check"></i> Ochrana</h2><div class="set-grid">
+          <div class="card set-card set-card-wide"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-shield-check"></i> Ochrana prehrávania</h2>
+            <p class="small text-body-secondary">Pre každú funkciu si vyberte, či sa má vykonať hneď, opýtať sa, alebo byť zakázaná.</p>
+            <label class="small w-100 mb-2">Ochrana platí<select class="form-select form-select-sm" data-pref="guards.when"><option value="playing">Len keď hrá hudba</option><option value="always">Vždy (aj keď je pauza)</option></select></label>
+            <div class="guard-list">
+              <div class="guard-row"><div><div class="fw-semibold">Pauza / zastavenie</div></div><select class="form-select form-select-sm" data-pref="guards.stop"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Preskočenie skladby</div><div class="small text-body-secondary">Ďalšia / predchádzajúca</div></div><select class="form-select form-select-sm" data-pref="guards.skip"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Pretáčanie</div><div class="small text-body-secondary">Posuvník a šípky na klávesnici</div></div><select class="form-select form-select-sm" data-pref="guards.seek"><option value="allow">Povoliť</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Ťuknutie na inú skladbu</div><div class="small text-body-secondary">V zoznamoch, albumoch, playlistoch</div></div><select class="form-select form-select-sm" data-pref="guards.tap"><option value="allow">Prehrať hneď</option><option value="queue">Zaradiť ako ďalšiu (2× ťuk = prehrať)</option><option value="double">Prehrať až na dvojité ťuknutie</option><option value="confirm">Opýtať sa</option><option value="block">Zakázať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Čas medzi 2 ťuknutiami</div><div class="small text-body-secondary">Pre „2× ťuk = prehrať“ a dvojité ťuknutie</div></div><select class="form-select form-select-sm" data-pref="tapWindow" data-num><option value="400">0,4 s (veľmi rýchlo)</option><option value="600">0,6 s</option><option value="800">0,8 s</option><option value="1000">1 s</option><option value="1500">1,5 s (predvolené)</option><option value="2000">2 s</option><option value="2500">2,5 s</option><option value="3000">3 s</option><option value="4000">4 s</option><option value="5000">5 s (pomaly)</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Tlačidlá na slúchadlách a zamknutej obrazovke</div></div><select class="form-select form-select-sm" data-pref="guards.media"><option value="allow">Povoliť</option><option value="block">Ignorovať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Tlačidlo Späť (zatvorenie aplikácie)</div><div class="small text-body-secondary">Okná a stránky prehrávača zatvára vždy</div></div><select class="form-select form-select-sm" data-pref="guards.back"><option value="allow">Zavrieť hneď</option><option value="double">Stlačiť 2× na zatvorenie</option><option value="block">Nezatvárať</option></select></div>
+              <div class="guard-row"><div><div class="fw-semibold">Zatvorenie karty / obnovenie stránky</div><div class="small text-body-secondary">Text otázky určuje prehliadač</div></div><select class="form-select form-select-sm" data-pref="guards.close"><option value="allow">Bez potvrdenia</option><option value="confirm">Opýtať sa</option></select></div>
+            </div>
+            </div></div>
+          <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-lock"></i> Zámok, PIN a kiosk</h2>
+            <div class="small"><i class="bi bi-lock-fill"></i> <b>Zámok</b> v pásiku nad prehrávačom navyše jedným klikom zamkne všetko naraz (pauzu, preskočenie, pretáčanie, Späť). Odomknete ho podržaním.
+              <div class="form-check form-switch mt-2 mb-0"><input class="form-check-input" type="checkbox" id="pf-lock" data-pref="protect.on"${PROT().on && PROT().pin ? ' disabled' : ''}><label class="form-check-label" for="pf-lock">Zámok zapnutý${PROT().on && PROT().pin ? ' <span class="text-body-secondary">(odomknete ťuknutím na zámok a PIN)</span>' : ''}</label></div>
+              <div class="form-check form-switch mt-1 mb-0"><input class="form-check-input" type="checkbox" id="pf-kiosk" data-pref="protect.kiosk"><label class="form-check-label" for="pf-kiosk">Pri zamknutí skryť menu, nastavenia a úpravy (režim kiosk)</label></div>
+              <div class="d-flex flex-wrap align-items-center gap-2 mt-2"><span>PIN na odomknutie: <b>${PROT().pin ? 'nastavený' : 'nie je'}</b></span>
+                <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-action="pin-set"><i class="bi bi-key"></i> ${PROT().pin ? 'Zmeniť PIN' : 'Nastaviť PIN'}</button>
+                ${PROT().pin ? '<button type="button" class="btn btn-sm btn-outline-danger btn-pill" data-action="pin-clear">Zrušiť PIN</button>' : ''}</div></div>
+          </div></div>
+          <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-life-preserver"></i> Odolnosť prehrávania</h2>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-autoresume" data-pref="autoResume"><label class="form-check-label" for="pf-autoresume">Pokračovať po prerušení (telefonát, odpojené slúchadlá, iná aplikácia)</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-watchdog" data-pref="watchdog"><label class="form-check-label" for="pf-watchdog">Strážca – keď sa skladba zasekne alebo vypadne internet, obnoviť ju alebo pokračovať uloženou skladbou</label></div>
+            <label class="small w-100 mt-2">Obrazovka nezhasne<select class="form-select form-select-sm" data-pref="wakeLock"><option value="off">Nie (podľa telefónu)</option><option value="np">Keď je otvorený celoobrazovkový prehrávač</option><option value="playing">Keď hrá hudba</option><option value="always">Vždy, keď je aplikácia otvorená</option></select></label>
+            ${'wakeLock' in navigator ? '' : '<div class="small text-body-secondary">Tento prehliadač nedovoľuje držať obrazovku zapnutú.</div>'}
+          </div></div>
+        </div></section>
+        <section class="set-sec" data-sec="account" aria-label="Účet a zabezpečenie"><h2 class="set-sec-title"><i class="bi bi-person-lock"></i> Účet a zabezpečenie</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-fingerprint"></i> Prihlásenie odtlačkom prsta</h2>
+            <p class="small text-body-secondary">Používa passkeys (WebAuthn): odtlačok prsta, Face ID, Windows Hello alebo bezpečnostný kľúč. Funguje len cez HTTPS.</p>
+            ${S.offerPasskey ? '<div class="alert alert-info small py-2">Účet je vytvorený 🎉 Pridajte si teraz odtlačok prsta, nabudúce sa prihlásite jedným dotykom.</div>' : ''}
+            <div id="wa-msg"></div>
+            <div class="input-group mb-3"><input class="form-control" id="wa-name" placeholder="Názov zariadenia" value="${esc(guessDevice())}"><button class="btn btn-primary" id="wa-add"><i class="bi bi-plus-lg"></i> Pridať</button></div>
+            <ul class="list-group" id="wa-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
+          </div></div>
+          <div class="card set-card"><div class="card-body">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-2 flex-wrap">
+              <h2 class="h5 mb-0"><i class="bi bi-phone"></i> Prihlásené zariadenia</h2>
+              <button class="btn btn-sm btn-outline-danger" id="sess-others"><i class="bi bi-box-arrow-right"></i> Odhlásiť všetky ostatné</button>
+            </div>
+            <p class="small text-body-secondary mb-2" id="sess-info"></p>
+            <ul class="list-group" id="sess-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
+          </div></div>
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-key"></i> Zmena hesla</h2>
             <form id="pw-form" class="vstack gap-2">
               <input type="text" autocomplete="username" value="${esc(USER.username)}" hidden>
@@ -4025,13 +4400,19 @@
               <button class="btn btn-outline-primary align-self-start">Zmeniť heslo</button>
             </form>
           </div></div>
-          <div class="card"><div class="card-body">
+          <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-share"></i> Zdieľané odkazy</h2>
+            <ul class="list-group" id="share-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
+          </div></div>
+        </div></section>
+        <section class="set-sec" data-sec="data" aria-label="Knižnica a záloha"><h2 class="set-sec-title"><i class="bi bi-database"></i> Knižnica a záloha</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-bar-chart"></i> Knižnica</h2>
             <p class="mb-2">${S.tracks.length} ${plural(S.tracks.length, 'skladba', 'skladby', 'skladieb')} · ${fmtBytes(totalSize)} · ${fmtLong(totalDur)} hudby · ${S.playlists.length} ${plural(S.playlists.length, 'playlist', 'playlisty', 'playlistov')}</p>
             ${S.quota && S.quota.limit ? `<div class="small mb-1">Miesto: ${fmtBytes(S.quota.used)} z ${fmtBytes(S.quota.limit)}</div><div class="progress mb-3" style="height:6px"><div class="progress-bar ${S.quota.used > S.quota.limit * 0.9 ? 'bg-danger' : ''}" style="width:${Math.min(100, Math.round(S.quota.used / S.quota.limit * 100))}%"></div></div>` : ''}
             <button class="btn btn-sm btn-outline-danger" data-action="clear-history"><i class="bi bi-clock-history"></i> Vymazať históriu počúvania</button>
           </div></div>
-          <div class="card mt-3"><div class="card-body">
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-box-arrow-down"></i> Export a záloha</h2>
             <p class="small text-body-secondary mb-2">Údaje = playlisty, obľúbené, poznámky, texty piesní, história, nastavenia a údaje skladieb (bez hudobných súborov). Hudba sa stiahne ako ZIP po interpretoch a albumoch aj s playlistami (.m3u8).</p>
             <div class="d-flex flex-wrap gap-2 mb-3">
@@ -4049,15 +4430,21 @@
               <div id="import-result" class="small"></div>
             </form>
           </div></div>
-        </div>
-        <div class="col-12"><div class="card"><div class="card-body small">
+        </div></section>
+        <section class="set-sec" data-sec="keys" aria-label="Klávesové skratky"><h2 class="set-sec-title"><i class="bi bi-keyboard"></i> Klávesové skratky</h2><div class="set-grid">
+          <div class="card set-card"><div class="card-body small">
           <h2 class="h5"><i class="bi bi-keyboard"></i> Klávesové skratky</h2>
           <div class="shortcuts"><span><kbd>Medzerník</kbd> prehrať/pauza</span><span><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>→</kbd> ďalšia</span><span><kbd>P</kbd> / <kbd>Shift</kbd>+<kbd>←</kbd> predchádzajúca</span>
           <span><kbd>←</kbd> <kbd>→</kbd> pretáčanie ±10 s</span><span><kbd>↑</kbd> <kbd>↓</kbd> hlasitosť</span><span><kbd>M</kbd> stlmiť</span><span><kbd>S</kbd> náhodne</span><span><kbd>R</kbd> opakovanie</span><span><kbd>F</kbd> obľúbené</span><span><kbd>/</kbd> hľadať</span></div>
-        </div></div></div>
+        </div></div>
+        </div></section>
+          <div class="set-none text-body-secondary small" hidden>Nič sa nenašlo.</div>
+        </div>
       </div>`;
     P.markTheme();
     bindPrefs(view);
+    setupSettingsNav(view);
+    loadProfiles(view);
     $('#pw-form', view).addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
