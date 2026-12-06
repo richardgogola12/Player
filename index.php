@@ -65,6 +65,7 @@ page_head('Prehrávač', 'app-page');
         <i class="bi bi-search"></i>
         <input type="search" id="search" class="form-control" placeholder="Hľadať skladby, interpretov, albumy…" autocomplete="off" aria-label="Hľadať">
       </div>
+      <button class="btn btn-icon d-none d-md-inline-flex" data-action="cmdk" title="Rýchle príkazy (Ctrl+K)" aria-label="Rýchle príkazy"><i class="bi bi-command fs-5"></i></button>
       <a href="#offline" class="net-badge" id="net-badge" hidden title="Offline režim"><i class="bi bi-wifi-off"></i><span class="d-none d-sm-inline"> Offline</span><span class="nb-pending" id="nb-pending"></span></a>
       <?php theme_switch('d-none d-sm-inline-flex'); ?>
       <button class="btn btn-icon d-sm-none" data-action="toggle-theme" aria-label="Prepnúť tému"><i class="bi bi-circle-half fs-5"></i></button>

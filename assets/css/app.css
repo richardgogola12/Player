@@ -793,3 +793,46 @@ body.sel-open .main { padding-bottom: calc(var(--pl-player-h) + var(--pl-nav-h) 
 .kiosk [data-action="sel-start"], .kiosk .vh-actions .dropdown, .kiosk .vh-actions > :not([data-action="play-all"]):not([data-action="shuffle-all"]), .kiosk [data-note-edit], .kiosk [data-action="dock-note-edit"],
 .kiosk .side-resizer, .kiosk .dock-tools { display: none !important; }
 .kiosk .bottom-nav { justify-content: space-around; }
+
+/* ---------- farba podľa obalu ---------- */
+.cover-tint.has-tint .player-bar { background-image: linear-gradient(100deg, rgba(var(--pl-cover-rgb), .26), rgba(var(--pl-cover-rgb), .08) 45%, transparent 80%); }
+.cover-tint.has-tint .now-playing { background-image: linear-gradient(180deg, rgba(var(--pl-cover-rgb), .30), transparent 65%); }
+.cover-tint.has-tint .pb-status .st-chip.on { box-shadow: inset 0 0 0 1px rgba(var(--pl-cover-rgb), .45); }
+.player-bar, .now-playing { transition: background-image .6s; }
+/* ---------- rýchle príkazy ---------- */
+.cmdk { position: fixed; inset: 0; z-index: 1080; display: flex; justify-content: center; align-items: flex-start; padding: 10vh 12px 12px; }
+.cmdk[hidden] { display: none; }
+.cmdk-backdrop { position: absolute; inset: 0; background: rgba(10, 12, 20, .45); backdrop-filter: blur(3px); }
+.cmdk-panel { position: relative; width: 100%; max-width: 640px; max-height: 72vh; display: flex; flex-direction: column; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, .35); overflow: hidden; }
+.cmdk-search { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--bs-border-color); }
+.cmdk-search i { color: var(--bs-secondary-color); }
+.cmdk-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--bs-body-color); font-size: 1.05rem; }
+.cmdk-list { overflow-y: auto; padding: 6px; }
+.cmdk-group { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--bs-secondary-color); padding: 10px 10px 4px; }
+.cmdk-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.cmdk-item > i { width: 28px; text-align: center; font-size: 1.1rem; color: var(--bs-secondary-color); }
+.cmdk-item img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+.cmdk-item.active, .cmdk-item:hover { background: var(--pl-hover); }
+.cmdk-item.active > i { color: var(--bs-primary); }
+.cmdk-l { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cmdk-l b, .cmdk-l small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmdk-l b { font-weight: 600; }
+.cmdk-l small { color: var(--bs-secondary-color); }
+.cmdk-empty { padding: 24px; text-align: center; color: var(--bs-secondary-color); }
+.cmdk-foot { gap: 16px; padding: 8px 14px; border-top: 1px solid var(--bs-border-color); font-size: .78rem; color: var(--bs-secondary-color); }
+.cmdk kbd { font-size: .72rem; padding: 1px 5px; margin: 0 1px; background: var(--pl-surface-2, rgba(127,127,127,.15)); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); border-radius: 4px; }
+@media (max-width: 575.98px) { .cmdk { padding-top: 12px; } .cmdk-panel { max-height: 80vh; } }
+/* ---------- gestá ---------- */
+@media (hover: none) { #view .track-row { touch-action: pan-y; } .pb-track, #now-playing .np-header { touch-action: none; } }
+.track-row.sw-left { box-shadow: inset -4px 0 0 var(--bs-primary); background: color-mix(in srgb, var(--bs-primary) 10%, transparent); }
+.track-row.sw-right { box-shadow: inset 4px 0 0 #e0457b; background: color-mix(in srgb, #e0457b 10%, transparent); }
+.track-row.sw-go.sw-left { background: color-mix(in srgb, var(--bs-primary) 22%, transparent); }
+.track-row.sw-go.sw-right { background: color-mix(in srgb, #e0457b 22%, transparent); }
+/* ---------- sprievodca ---------- */
+.tour { text-align: center; }
+.tour-ico { width: 64px; height: 64px; margin: 4px auto 12px; border-radius: 18px; display: grid; place-items: center; font-size: 30px; color: var(--bs-primary); background: color-mix(in srgb, var(--bs-primary) 14%, transparent); }
+.tour p { margin: 0 auto; max-width: 420px; }
+.tour-dots { display: flex; justify-content: center; gap: 6px; margin-top: 14px; }
+.tour-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bs-border-color); transition: width .2s; }
+.tour-dot.on { width: 20px; border-radius: 4px; background: var(--bs-primary); }
+.tour kbd { font-size: .8rem; }

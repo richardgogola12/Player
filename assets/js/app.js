@@ -52,7 +52,7 @@
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
     vu: 'led', vuColors: 'classic',
-    autoResume: true, watchdog: true, wakeLock: 'off',
+    autoResume: true, watchdog: true, wakeLock: 'off', coverTint: true, gestures: true,
     offAuto: { fav: false, pls: [], recent: 0, wifi: false },
     an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm', pin: false }
   };
@@ -100,6 +100,7 @@
     root.classList.toggle('no-covers', !p.covers);
     root.classList.toggle('no-anim', !p.animations);
     root.classList.toggle('no-blur', !p.npBlur);
+    root.classList.toggle('cover-tint', !!p.coverTint);
     root.classList.toggle('no-album-col', !p.albumCol);
     root.classList.toggle('vu-off', p.vu === 'off');
     root.classList.toggle('an-np-off', !p.an.np);
@@ -647,6 +648,7 @@
     const c = coverUrl(t);
     $('#pb-cover').src = c; $('#np-cover').src = c;
     $('#np-bg').style.backgroundImage = `url("${c}")`;
+    coverTint(t);
     $('#np-context').textContent = S.context ? 'Hrá z: ' + S.context : 'Práve hrá';
     document.title = t ? `${t.title} – ${t.artist || ''}` : 'Prehrávač';
     updateFav();
@@ -2697,7 +2699,8 @@
         ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#stats', 'bi-graph-up', 'Štatistiky'], ['#queue', 'bi-list-ol', 'Fronta'], ['#settings', 'bi-gear', 'Nastavenia']];
       if (USER.is_admin) links.push([BASE + 'admin.php', 'bi-shield-lock', 'Administrácia']);
       view.innerHTML = headerHtml({ title: 'Viac' }) + '<div class="list-group list-group-flush more-list">' +
-        links.map(([h, i, l]) => `<a class="list-group-item list-group-item-action" href="${h}"><i class="bi ${i}"></i> ${l}</a>`).join('') + '</div>';
+        links.map(([h, i, l]) => `<a class="list-group-item list-group-item-action" href="${h}"><i class="bi ${i}"></i> ${l}</a>`).join('')
+        + '<button type="button" class="list-group-item list-group-item-action" data-action="cmdk"><i class="bi bi-command"></i> Rýchle príkazy a hľadanie</button><button type="button" class="list-group-item list-group-item-action" data-action="tour"><i class="bi bi-signpost-2"></i> Sprievodca aplikáciou</button></div>';
     }
   };
 
@@ -3936,6 +3939,9 @@
               <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-album" data-pref="albumCol"><label class="form-check-label" for="pf-album">Stĺpec s albumom (počítač)</label></div>
               <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-anim" data-pref="animations"><label class="form-check-label" for="pf-anim">Animácie</label></div>
               <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-blur" data-pref="npBlur"><label class="form-check-label" for="pf-blur">Rozmazané pozadie z obalu v prehrávači</label></div>
+              <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-tint" data-pref="coverTint"><label class="form-check-label" for="pf-tint">Jemne zafarbiť prehrávač podľa obalu hranej skladby</label></div>
+              <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-gest" data-pref="gestures"><label class="form-check-label" for="pf-gest">Gestá na dotykovej obrazovke (potiahnutie skladby a prehrávača)</label></div>
+              <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-action="tour"><i class="bi bi-signpost-2"></i> Sprievodca aplikáciou</button><button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-action="cmdk"><i class="bi bi-command"></i> Rýchle príkazy (Ctrl+K)</button></div>
             </div>
           </div></div>
           <div class="card mb-3"><div class="card-body">
@@ -4127,6 +4133,218 @@
     return 'Moje zariadenie';
   }
 
+
+  // ------------------------------------------------------------------ farba podľa obalu
+  const TINT = { id: 0 };
+  function coverTint(t) {
+    const root = document.documentElement;
+    if (!t || !t.cover || !S.prefs.coverTint) { root.style.removeProperty('--pl-cover-rgb'); root.classList.remove('has-tint'); TINT.id = 0; return; }
+    if (TINT.id === t.id) return;
+    TINT.id = t.id;
+    const img = new Image();
+    img.onload = () => {
+      if (TINT.id !== t.id) return;
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 24;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 24, 24);
+        const d = x.getImageData(0, 0, 24, 24).data;
+        // najsýtejšie farby majú väčšiu váhu (aby šedé okraje nezmyli výsledok)
+        let r = 0, g = 0, b = 0, w = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+          const sat = mx ? (mx - mn) / mx : 0, lum = mx / 255;
+          const k = 0.05 + sat * sat * (lum > 0.12 && lum < 0.97 ? 1 : 0.1);
+          r += d[i] * k; g += d[i + 1] * k; b += d[i + 2] * k; w += k;
+        }
+        root.style.setProperty('--pl-cover-rgb', `${Math.round(r / w)}, ${Math.round(g / w)}, ${Math.round(b / w)}`);
+        root.classList.add('has-tint');
+      } catch (e) { root.classList.remove('has-tint'); }
+    };
+    img.onerror = () => { if (TINT.id === t.id) root.classList.remove('has-tint'); };
+    img.src = coverUrl(t);
+  }
+
+  // ------------------------------------------------------------------ rýchle príkazy (Ctrl+K)
+  const CMDK = (() => {
+    let box = null, items = [], sel = 0;
+    const kiosk = () => document.documentElement.classList.contains('kiosk');
+    function build() {
+      const out = [];
+      const nav = [['#library', 'bi-music-note-list', 'Skladby'], ['#albums', 'bi-disc', 'Albumy'], ['#artists', 'bi-person-video2', 'Interpreti'], ['#genres', 'bi-tags', 'Žánre'],
+        ['#favorites', 'bi-heart', 'Obľúbené'], ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#queue', 'bi-list-ol', 'Fronta'], ['#playlists', 'bi-collection-play', 'Playlisty'],
+        ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#offline', 'bi-cloud-check', 'Offline'], ['#stats', 'bi-graph-up', 'Štatistiky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia']];
+      if (!kiosk()) nav.push(['#upload', 'bi-cloud-arrow-up', 'Nahrať hudbu'], ['#settings', 'bi-gear', 'Nastavenia']);
+      nav.forEach(([h, i, l]) => out.push({ g: 'Prejsť na', i, l, run: () => { location.hash = h; } }));
+      const cur = current();
+      const acts = [
+        ['bi-play-fill', audio.paused ? 'Prehrať' : 'Pauza', () => toggle(), 'pauza spustit'],
+        ['bi-skip-forward-fill', 'Ďalšia skladba', () => next(), 'next'],
+        ['bi-skip-backward-fill', 'Predchádzajúca skladba', () => prev(), 'prev'],
+        ['bi-shuffle', S.shuffle ? 'Vypnúť náhodné poradie' : 'Zapnúť náhodné poradie', () => setShuffle(!S.shuffle), 'shuffle'],
+        ['bi-arrows-fullscreen', 'Otvoriť prehrávač na celú obrazovku', () => openNowPlaying(), 'now playing'],
+        ['bi-circle-half', 'Prepnúť tému (svetlá / tmavá)', () => P.toggleTheme(), 'theme dark light'],
+        ['bi-ui-checks', 'Skontrolovať pripravenosť na offline', () => { location.hash = '#offline'; }, 'offline check']
+      ];
+      if (cur && !OFF.has(cur.id)) acts.push(['bi-cloud-arrow-down', 'Uložiť hranú skladbu offline', () => OFF.save([cur]), 'offline save']);
+      if (!PROT().on) acts.push(['bi-lock-fill', 'Zamknúť prehrávač', () => { S.prefs.protect = Object.assign({}, PROT(), { on: true }); savePrefs(); applyPrefs(); P.toast('🔒 Zamknuté'); }, 'lock zamok']);
+      else acts.push(['bi-unlock', 'Odomknúť prehrávač', () => unlockPlayer(), 'unlock zamok']);
+      if (!kiosk()) acts.push(['bi-plus-lg', 'Nový playlist', () => newPlaylist(''), 'create'], ['bi-folder-plus', 'Nová zložka playlistov', () => newFolder(''), 'create folder'], ['bi-signpost-2', 'Sprievodca aplikáciou', () => runTour(true), 'help tour navod']);
+      acts.forEach(([i, l, run, kw]) => out.push({ g: 'Akcie', i, l, run, kw }));
+      folders().forEach(f => out.push({ g: 'Zložky', i: 'bi-folder2', l: f.name, sub: folderPath(f.id).slice(0, -1).map(x => x.name).join(' › '), run: () => { location.hash = '#folder/' + f.id; } }));
+      orderedPlaylists().forEach(pl => out.push({ g: 'Playlisty', i: 'bi-music-note-list', l: pl.name, sub: `${pl.tracks.length} ${plural(pl.tracks.length, 'skladba', 'skladby', 'skladieb')}`, run: () => { location.hash = '#playlist/' + pl.id; }, play: () => playList(pl.tracks, 0, pl.name) }));
+      smartLists().forEach(sp => out.push({ g: 'Playlisty', i: 'bi-magic', l: sp.name, sub: 'Inteligentný', run: () => { location.hash = '#smart/' + sp.id; } }));
+      return out;
+    }
+    let all = [];
+    function filter(q) {
+      const words = norm(q).split(/\s+/).filter(Boolean);
+      const match = (txt) => words.every(w => txt.includes(w));
+      let res = words.length ? all.filter(it => match(norm(it.l + ' ' + (it.sub || '') + ' ' + (it.kw || '') + ' ' + it.g))) : all.filter(it => it.g !== 'Zložky' && it.g !== 'Playlisty').slice(0, 14);
+      if (words.length) {
+        const tr = S.tracks.filter(t => match(norm(t.title + ' ' + t.artist + ' ' + t.album))).slice(0, 8)
+          .map(t => ({ g: 'Skladby', img: coverUrl(t), l: t.title, sub: [t.artist, t.album].filter(Boolean).join(' · '), run: () => playList([t.id], 0, t.title), queue: () => { addToQueue([t.id], true); P.toast('Zaradené ako ďalšia skladba'); } }));
+        res = res.slice(0, 30).concat(tr);
+      }
+      return res;
+    }
+    function draw() {
+      const list = $('#cmdk-list', box);
+      if (!items.length) { list.innerHTML = '<div class="cmdk-empty">Nič sa nenašlo</div>'; return; }
+      let g = '', h = '';
+      items.forEach((it, i) => {
+        if (it.g !== g) { g = it.g; h += `<div class="cmdk-group">${esc(g)}</div>`; }
+        h += `<div class="cmdk-item${i === sel ? ' active' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}">
+          ${it.img ? `<img src="${esc(it.img)}" alt="" loading="lazy">` : `<i class="bi ${it.i}"></i>`}
+          <span class="cmdk-l"><b>${esc(it.l)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>
+          ${it.queue ? '<button type="button" class="btn btn-icon btn-sm" data-cq title="Zaradiť ako ďalšiu"><i class="bi bi-list-ol"></i></button>' : ''}
+          ${it.play ? '<button type="button" class="btn btn-icon btn-sm" data-cp title="Prehrať"><i class="bi bi-play-fill"></i></button>' : ''}</div>`;
+      });
+      list.innerHTML = h;
+      const a = $('.cmdk-item.active', list); if (a) a.scrollIntoView({ block: 'nearest' });
+    }
+    function update() { items = filter($('#cmdk-input', box).value); sel = 0; draw(); }
+    function pick(i, how) {
+      const it = items[i]; if (!it) return;
+      close();
+      setTimeout(() => { if (how === 'queue' && it.queue) it.queue(); else if (how === 'play' && it.play) it.play(); else it.run(); }, 30);
+    }
+    function ensure() {
+      if (box) return;
+      document.body.insertAdjacentHTML('beforeend', `<div class="cmdk" id="cmdk" hidden><div class="cmdk-backdrop" data-cmdk-close></div>
+        <div class="cmdk-panel" role="dialog" aria-modal="true" aria-label="Rýchle príkazy">
+          <div class="cmdk-search"><i class="bi bi-search"></i><input id="cmdk-input" type="search" placeholder="Hľadať stránku, playlist, zložku, skladbu alebo akciu…" autocomplete="off" aria-label="Hľadať"><kbd class="d-none d-md-inline">Esc</kbd></div>
+          <div class="cmdk-list" id="cmdk-list" role="listbox"></div>
+          <div class="cmdk-foot d-none d-md-flex"><span><kbd>↑</kbd><kbd>↓</kbd> výber</span><span><kbd>Enter</kbd> otvoriť</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> kedykoľvek</span></div></div></div>`);
+      box = $('#cmdk');
+      const inp = $('#cmdk-input', box);
+      inp.addEventListener('input', update);
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); draw(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+        else if (e.key === 'Enter') { e.preventDefault(); pick(sel, e.shiftKey ? 'queue' : ''); }
+        else if (e.key === 'Escape') { e.preventDefault(); close(); }
+      });
+      box.addEventListener('click', (e) => {
+        if (e.target.closest('[data-cmdk-close]')) { close(); return; }
+        const row = e.target.closest('.cmdk-item'); if (!row) return;
+        pick(+row.dataset.i, e.target.closest('[data-cq]') ? 'queue' : e.target.closest('[data-cp]') ? 'play' : '');
+      });
+    }
+    function open() {
+      ensure(); all = build();
+      box.hidden = false; document.body.classList.add('cmdk-open');
+      const inp = $('#cmdk-input', box); inp.value = ''; update();
+      setTimeout(() => inp.focus(), 20);
+    }
+    function close() { if (!box || box.hidden) return; box.hidden = true; document.body.classList.remove('cmdk-open'); }
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
+        if (document.querySelector('.modal.show')) return;
+        e.preventDefault(); if (box && !box.hidden) close(); else open();
+      }
+    });
+    return { open, close, isOpen: () => !!(box && !box.hidden) };
+  })();
+
+  // ------------------------------------------------------------------ gestá na dotykovej obrazovke
+  (function gestures() {
+    let g = null;
+    const kiosk = () => document.documentElement.classList.contains('kiosk');
+    const reset = (el) => { if (!el) return; el.style.transition = 'transform .18s'; el.style.transform = ''; el.classList.remove('sw-left', 'sw-right', 'sw-go'); setTimeout(() => { el.style.transition = ''; }, 200); };
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch' || !S.prefs.gestures || SEL.on) return;
+      if (e.target.closest('button, a, input, select, [data-drag], .tr-drag')) {
+        if (!e.target.closest('.pb-track')) return;
+      }
+      const row = e.target.closest('#view .track-row');
+      const bar = !row && e.target.closest('#player-bar .pb-track');
+      const np = !row && !bar && e.target.closest('#now-playing .np-header');
+      if (!row && !bar && !np) return;
+      g = { row, bar, np, x: e.clientX, y: e.clientY, dx: 0, dy: 0, axis: '', id: e.pointerId };
+    }, { passive: true });
+    document.addEventListener('pointermove', (e) => {
+      if (!g || e.pointerId !== g.id) return;
+      g.dx = e.clientX - g.x; g.dy = e.clientY - g.y;
+      if (!g.axis && Math.hypot(g.dx, g.dy) > 12) g.axis = Math.abs(g.dx) > Math.abs(g.dy) * 1.3 ? 'x' : 'y';
+      if (g.row && g.axis === 'x') {
+        const dx = Math.max(-120, Math.min(120, g.dx));
+        g.row.style.transform = `translateX(${dx}px)`;
+        g.row.classList.toggle('sw-left', dx < 0); g.row.classList.toggle('sw-right', dx > 0); g.row.classList.toggle('sw-go', Math.abs(dx) > 80);
+      }
+    }, { passive: true });
+    const end = (e) => {
+      if (!g || e.pointerId !== g.id) return;
+      const s = g; g = null;
+      if (s.row) {
+        const id = +s.row.dataset.id, t = T(id);
+        if (s.axis === 'x' && Math.abs(s.dx) > 80 && t) {
+          s.row.dataset.swiped = Date.now();
+          if (s.dx < 0) { addToQueue([id], true); P.toast(`„${t.title}“ – zaradené ako ďalšia`, 'secondary', 2000); }
+          else if (!kiosk()) toggleFav(t);
+          if (navigator.vibrate) try { navigator.vibrate(10); } catch (er) { /* ignore */ }
+        }
+        reset(s.row); return;
+      }
+      if (s.bar && s.axis === 'y' && s.dy < -40) { openNowPlaying(); return; }
+      if (s.bar && s.axis === 'x' && Math.abs(s.dx) > 70) { s.bar.dataset.swiped = Date.now(); if (s.dx < 0) next(); else prev(); return; }
+      if (s.np && s.axis === 'y' && s.dy > 90) closeNowPlaying();
+    };
+    document.addEventListener('pointerup', end, { passive: true });
+    document.addEventListener('pointercancel', (e) => { if (g && e.pointerId === g.id) { reset(g.row); g = null; } });
+    // po potiahnutí nespúšťať klik (prehratie skladby / otvorenie prehrávača)
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest('[data-swiped]');
+      if (el && Date.now() - +el.dataset.swiped < 500) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+  })();
+
+  // ------------------------------------------------------------------ sprievodca pri prvom spustení
+  const TOUR_KEY = 'player.tour.' + USER.id;
+  async function runTour(force) {
+    if (!force) { try { if (localStorage.getItem(TOUR_KEY)) return; } catch (e) { return; } }
+    if (!force && (document.querySelector('.modal.show') || document.documentElement.classList.contains('kiosk'))) return;
+    const touch = matchMedia('(hover: none)').matches;
+    const steps = [
+      ['bi-music-note-beamed', 'Vitajte v prehrávači', `Vaša hudba na jednom mieste – aj bez internetu. Tento krátky sprievodca ukáže to najdôležitejšie (${S.tracks.length ? 'v knižnici máte ' + S.tracks.length + ' ' + plural(S.tracks.length, 'skladbu', 'skladby', 'skladieb') : 'knižnica je zatiaľ prázdna'}).`],
+      ['bi-cloud-arrow-up', 'Nahrajte hudbu', 'V časti <b>Nahrať</b> vyberte súbory alebo celé priečinky. Hore zvolíte, kam sa skladby zaradia – z priečinkov môžu rovno vzniknúť playlisty a zložky. Na počítači stačí súbory pretiahnuť na playlist alebo zložku.'],
+      ['bi-collection-play', 'Playlisty a zložky', 'Playlisty si triedite do zložiek a skladby v playliste tiež. Viac položiek naraz presuniete tlačidlom <b>Vybrať</b>' + (touch ? ' alebo podržaním prsta na položke.' : '.')],
+      ['bi-cloud-check', 'Aj bez internetu', 'V časti <b>Offline</b> zapnite automatické ukladanie obľúbených alebo playlistov. Kontrola pripravenosti ukáže, či je všetko v zariadení. Keď vypadne internet, prehrávač pokračuje uloženými skladbami.'],
+      ['bi-lock-fill', 'Ochrana prehrávania', 'Zámok v pásiku nad prehrávačom zabráni zastaveniu alebo prepnutiu skladby. V Nastaveniach mu môžete dať PIN a zapnúť režim kiosk.'],
+      [touch ? 'bi-hand-index-thumb' : 'bi-command', touch ? 'Gestá' : 'Rýchle príkazy', touch ? 'Potiahnite skladbu <b>doľava</b> = zaradiť ako ďalšiu, <b>doprava</b> = obľúbená. Prehrávač dole potiahnite <b>nahor</b> na celú obrazovku, do strán = ďalšia / predchádzajúca.'
+        : 'Stlačte <kbd>Ctrl</kbd>+<kbd>K</kbd> a napíšte, kam chcete ísť alebo čo prehrať – stránky, playlisty, zložky, skladby aj akcie.']
+    ];
+    for (let i = 0; i < steps.length; i++) {
+      const [ic, title, text] = steps[i];
+      const dots = steps.map((_, j) => `<span class="tour-dot${j === i ? ' on' : ''}"></span>`).join('');
+      const last = i === steps.length - 1;
+      const r = await dialog({ title, html: `<div class="tour"><div class="tour-ico"><i class="bi ${ic}"></i></div><p>${text}</p><div class="tour-dots">${dots}</div>
+        <div class="d-flex gap-2 justify-content-between mt-3"><button type="button" class="btn btn-link" data-choice="skip">${last ? '' : 'Preskočiť'}</button>
+        <button type="button" class="btn btn-primary btn-pill px-4" data-choice="next">${last ? 'Začať' : 'Ďalej'} <i class="bi bi-arrow-right"></i></button></div></div>` });
+      if (r !== 'next') break;
+    }
+    try { localStorage.setItem(TOUR_KEY, '1'); } catch (e) { /* ignore */ }
+  }
+
   // ------------------------------------------------------------------ globálne akcie
   function openNowPlaying() {
     if ($('#now-playing').classList.contains('open')) return;
@@ -4281,6 +4499,8 @@
         case 'folder-new-pl': newPlaylist(a.dataset.id || ''); break;
         case 'pl-move': moveItem(a.dataset.key); break;
         case 'pin-set': setPin(); break;
+        case 'cmdk': CMDK.open(); break;
+        case 'tour': runTour(true); break;
         case 'pin-clear': clearPin(); break;
         case 'off-check': offCheck(); break;
         case 'off-repair': offRepair(); break;
@@ -4399,5 +4619,6 @@
     if (isOn() && OFF.pending()) OFF.flush();
     restoreUploads();
     scheduleAutoSync(4000);
+    setTimeout(() => runTour(false), 1200);
   })();
 })();
