@@ -10,8 +10,51 @@
   const hasCaches = 'caches' in window;
 
   const streamKey = (id) => new URL(BASE + 'stream.php?id=' + id, location.href).href;
+  const abs = (u) => new URL(u, location.href).href;
+  const AUTO_KEY = 'player.off.auto.' + USER_ID;
   const listeners = new Set();
   const emit = (type, detail) => listeners.forEach(fn => { try { fn(type, detail); } catch (e) { /* ignore */ } });
+
+  // ------------------------------------------------------------------ skutočný stav pripojenia
+  // navigator.onLine hlási len pripojenie k sieti (Wi-Fi bez internetu = „online“), preto overujeme server.
+  let online = navigator.onLine, probing = null, lastProbe = 0;
+  function setOnline(v) {
+    if (v === online) return;
+    online = v;
+    emit('online', v);
+    if (v) { flush(); run(); }
+  }
+  function probe() {
+    if (probing) return probing;
+    probing = (async () => {
+      let ok = false;
+      if (navigator.onLine) {
+        const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 6000);
+        try {
+          const r = await fetch(BASE + 'api.php?action=ping&_=' + Date.now(), { cache: 'no-store', credentials: 'same-origin', signal: ctl.signal });
+          const j = await r.json().catch(() => null);
+          ok = !!(j && j.pong) || r.status === 401;
+        } catch (e) { ok = false; }
+        clearTimeout(tm);
+      }
+      lastProbe = Date.now();
+      setOnline(ok);
+      return ok;
+    })();
+    const mine = probing;
+    mine.finally(() => { if (probing === mine) probing = null; });
+    return mine;
+  }
+  window.addEventListener('online', () => { probe(); [1500, 5000].forEach(ms => setTimeout(() => { if (!online) probe(); }, ms)); });
+  window.addEventListener('offline', () => setOnline(false));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') probe(); });
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' && online) return;
+    if (Date.now() - lastProbe > (online ? 60000 : 12000)) probe();
+  }, 4000);
+  P.isOnline = () => online;
+  P.netFail = () => { if (Date.now() - lastProbe > 3000) probe(); };
+  setTimeout(probe, 1500);
 
   // ------------------------------------------------------------------ uložené skladby
   const saved = new Map(); // id -> veľkosť v bajtoch
@@ -28,11 +71,19 @@
     return saved;
   }
 
-  const job = { queue: [], running: false, done: 0, total: 0, failed: 0, bytes: 0 };
-  /** Stiahne skladby (a ich obaly a poznámky) do zariadenia. */
-  function save(tracks) {
-    if (!hasCaches) { P.toast('Tento prehliadač nepodporuje offline ukladanie (potrebné je HTTPS).', 'danger', 6000); return; }
-    const add = tracks.filter(t => t && !saved.has(t.id) && !job.queue.some(q => q.id === t.id));
+  const job = { queue: [], running: false, done: 0, total: 0, failed: 0, bytes: 0, quiet: true };
+  /** Skladby uložené automaticky (podľa nastavení) – tie sa môžu aj samé odstrániť. Ručne uložené nikdy. */
+  const autoSet = new Set((() => { try { return JSON.parse(localStorage.getItem(AUTO_KEY) || '[]'); } catch (e) { return []; } })());
+  const saveAuto = () => { try { localStorage.setItem(AUTO_KEY, JSON.stringify([...autoSet])); } catch (e) { /* ignore */ } };
+  /** Stiahne skladby (a ich obaly a poznámky) do zariadenia. opts.auto = automatické ukladanie (bez hlášok). */
+  function save(tracks, opts = {}) {
+    if (!hasCaches) { if (!opts.auto) P.toast('Tento prehliadač nepodporuje offline ukladanie (potrebné je HTTPS).', 'danger', 6000); return; }
+    tracks = tracks.filter(Boolean);
+    if (opts.auto) tracks.forEach(t => { if (!saved.has(t.id)) autoSet.add(t.id); });
+    else tracks.forEach(t => autoSet.delete(t.id));
+    saveAuto();
+    const add = tracks.filter(t => !saved.has(t.id) && !job.queue.some(q => q.id === t.id));
+    if (!opts.auto) job.quiet = false;
     if (!add.length) { emit('progress', status()); return; }
     job.queue.push(...add); job.total += add.length;
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -46,7 +97,7 @@
     while (job.queue.length) {
       const t = job.queue[0];
       try {
-        if (!navigator.onLine) throw new Error('offline');
+        if (!online) throw new Error('offline');
         const res = await fetch(BASE + 'stream.php?id=' + t.id, { credentials: 'same-origin', cache: 'no-store' });
         if (!res.ok || res.status !== 200) throw new Error('HTTP ' + res.status);
         const blob = await res.blob();
@@ -59,41 +110,95 @@
         extras(t).catch(() => {});
       } catch (e) {
         job.failed++;
-        if (e.message === 'offline' || (e instanceof TypeError)) { job.queue.length = 0; P.toast('Sťahovanie prerušené – chýba internet.', 'warning'); break; }
+        if (e.message === 'offline' || (e instanceof TypeError)) { job.queue.length = 0; if (!job.quiet) P.toast('Sťahovanie prerušené – chýba internet. Dokončí sa po pripojení.', 'warning'); P.netFail(); break; }
         if (e.name === 'QuotaExceededError') { job.queue.length = 0; P.toast('V zariadení už nie je miesto na ďalšie skladby.', 'danger', 6000); break; }
       }
       job.queue.shift(); job.done++;
       emit('progress', status());
     }
-    if (job.failed && job.done) P.toast(`Niektoré skladby sa nepodarilo uložiť (${job.failed}).`, 'warning');
-    else if (job.done) P.toast(`Uložené offline: ${job.done - job.failed} ${job.done - job.failed === 1 ? 'skladba' : 'skladieb'}`, 'success');
-    job.running = false; job.done = job.total = job.failed = 0;
+    if (!job.quiet) {
+      if (job.failed && job.done) P.toast(`Niektoré skladby sa nepodarilo uložiť (${job.failed}).`, 'warning');
+      else if (job.done) P.toast(`Uložené offline: ${job.done - job.failed} ${job.done - job.failed === 1 ? 'skladba' : 'skladieb'}`, 'success');
+    }
+    job.running = false; job.done = job.total = job.failed = 0; job.quiet = true;
     emit('progress', status());
     emit('changed');
   }
-  /** Obal, poznámka a obrázky v poznámke – aby boli dostupné aj bez internetu. */
+  /** Obal, poznámka a obrázky v poznámke, text piesne – aby boli dostupné aj bez internetu (ukladá ich service worker). */
   async function extras(t) {
-    const urls = [];
-    if (t.cover) urls.push(BASE + 'cover.php?id=' + t.id + '&v=' + t.cover);
-    for (const u of urls) await fetch(u, { credentials: 'same-origin' }).catch(() => {});
+    if (t.cover) await fetch(BASE + 'cover.php?id=' + t.id + '&v=' + t.cover, { credentials: 'same-origin' }).catch(() => {});
     if (t.lyrics) await fetch(BASE + 'api.php?action=lyrics_get&id=' + t.id, { credentials: 'same-origin' }).catch(() => {});
     if (t.note) {
-      const r = await fetch(BASE + 'api.php?action=note_get&id=' + t.id, { credentials: 'same-origin' });
-      const j = await r.json().catch(() => null);
+      const r = await fetch(BASE + 'api.php?action=note_get&id=' + t.id, { credentials: 'same-origin' }).catch(() => null);
+      const j = r ? await r.json().catch(() => null) : null;
       const html = j && j.note ? j.note.content || '' : '';
       const imgs = [...html.matchAll(/src="([^"]*note_image\.php[^"]*)"/g)].map(m => m[1].replace(/&amp;/g, '&'));
-      for (const u of imgs) await fetch(new URL(u, location.href).href, { credentials: 'same-origin' }).catch(() => {});
+      for (const u of imgs) await fetch(abs(u), { credentials: 'same-origin' }).catch(() => {});
     }
+  }
+  /** Čo k uloženej skladbe chýba v zariadení (obal, text, poznámka). */
+  async function extrasMissing(t) {
+    const miss = [];
+    if (!hasCaches) return miss;
+    if (t.cover && !(await caches.match(abs(BASE + 'cover.php?id=' + t.id + '&v=' + t.cover), { cacheName: 'player-covers' }))) miss.push('cover');
+    if (t.lyrics && !(await caches.match(abs(BASE + 'api.php?action=lyrics_get&id=' + t.id), { cacheName: DATA }))) miss.push('lyrics');
+    if (t.note && !(await caches.match(abs(BASE + 'api.php?action=note_get&id=' + t.id), { cacheName: DATA }))) miss.push('note');
+    return miss;
+  }
+  /**
+   * Kontrola pripravenosti na offline: aplikácia, dáta, trvalé úložisko a ku každej uloženej skladbe obal/text/poznámka.
+   * tracksById: Map id → skladba, wanted: skladby, ktoré majú byť uložené (automatické ukladanie).
+   */
+  async function check(tracksById, wanted = []) {
+    const r = { sw: false, shell: false, assets: 0, assetsTotal: 0, data: [], persisted: false, saved: saved.size, extrasMissing: [], wantedMissing: [] };
+    r.sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+    if (hasCaches) {
+      r.shell = !!(await caches.match(abs(BASE + 'index.php'), { cacheName: DATA }));
+      const keys = (await caches.keys()).filter(k => k.startsWith('player-v'));
+      const static_ = ['assets/js/app.js', 'assets/js/common.js', 'assets/js/offline.js', 'assets/js/visual.js', 'assets/css/app.css', 'assets/vendor/bootstrap/bootstrap.bundle.min.js', 'assets/vendor/bootstrap/bootstrap.min.css', 'assets/vendor/bootstrap-icons/bootstrap-icons.min.css', 'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2', 'offline.html'];
+      r.assetsTotal = static_.length;
+      for (const u of static_) { for (const k of keys) { if (await caches.match(abs(BASE + u), { cacheName: k, ignoreSearch: true })) { r.assets++; break; } } }
+      for (const a of ['state', 'tracks', 'playlists']) if (!(await caches.match(abs(BASE + 'api.php?action=' + a), { cacheName: DATA }))) r.data.push(a);
+    }
+    try { r.persisted = !!(navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()); } catch (e) { /* ignore */ }
+    for (const id of saved.keys()) { const t = tracksById.get(id); if (t && (await extrasMissing(t)).length) r.extrasMissing.push(id); }
+    r.wantedMissing = wanted.filter(t => t && !saved.has(t.id)).map(t => t.id);
+    r.ok = r.sw && r.shell && r.assets === r.assetsTotal && !r.data.length && !r.extrasMissing.length && !r.wantedMissing.length;
+    return r;
+  }
+  /** Doplní všetko, čo kontrola našla ako chýbajúce. */
+  async function repair(tracksById, wanted = []) {
+    if (!online) { P.toast('Na doplnenie je potrebný internet.', 'warning'); return false; }
+    try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* ignore */ }
+    if (navigator.serviceWorker) { try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* ignore */ } }
+    if (hasCaches) {
+      try {
+        const res = await fetch(BASE + 'index.php', { credentials: 'same-origin', cache: 'no-store' });
+        if (res.ok && !res.redirected) await (await caches.open(DATA)).put(abs(BASE + 'index.php'), res);
+      } catch (e) { /* ignore */ }
+      const keys = (await caches.keys()).filter(k => k.startsWith('player-v'));
+      if (keys.length) {
+        const c = await caches.open(keys[keys.length - 1]);
+        const static_ = ['assets/js/app.js', 'assets/js/common.js', 'assets/js/offline.js', 'assets/js/visual.js', 'assets/js/auth.js', 'assets/css/app.css', 'assets/vendor/bootstrap/bootstrap.bundle.min.js', 'assets/vendor/bootstrap/bootstrap.min.css', 'assets/vendor/bootstrap-icons/bootstrap-icons.min.css', 'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2', 'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff', 'assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/icons/cover-default.svg', 'offline.html', 'manifest.php'];
+        for (const u of static_) await c.add(abs(BASE + u)).catch(() => {});
+      }
+    }
+    for (const a of ['state', 'tracks', 'playlists', 'history']) await fetch(BASE + 'api.php?action=' + a, { credentials: 'same-origin' }).catch(() => {});
+    for (const id of saved.keys()) { const t = tracksById.get(id); if (t) await extras(t).catch(() => {}); }
+    const miss = wanted.filter(t => t && !saved.has(t.id));
+    if (miss.length) save(miss, { auto: true });
+    return true;
   }
   async function remove(ids) {
     if (!hasCaches) return;
     const c = await caches.open(MUSIC);
-    for (const id of ids) { await c.delete(streamKey(id)); saved.delete(id); }
+    for (const id of ids) { await c.delete(streamKey(id)); saved.delete(id); autoSet.delete(id); }
+    saveAuto();
     emit('changed');
   }
   async function clearAll() {
     if (!hasCaches) return;
-    await caches.delete(MUSIC); saved.clear(); emit('changed');
+    await caches.delete(MUSIC); saved.clear(); autoSet.clear(); saveAuto(); emit('changed');
   }
   const status = () => ({ running: job.running, done: job.done, total: job.total, left: job.queue.length });
   async function usage() {
@@ -132,7 +237,7 @@
   }
   let flushing = null;
   function flush() {
-    if (flushing || !navigator.onLine) return flushing;
+    if (flushing || !online) return flushing;
     flushing = (async () => {
       let box = readBox(), sent = 0;
       while (box.length) {
@@ -155,20 +260,22 @@
   }
   P.setQueueHandler((action, data, err) => {
     if (!(action in QUEUEABLE)) return null;
-    if (navigator.onLine && !(err && err.network)) return null;
+    if (online && !(err && err.network)) return null;
     enqueue(action, data);
     return { ok: true, queued: true };
   });
-  window.addEventListener('online', () => { emit('online', true); flush(); });
-  window.addEventListener('offline', () => emit('online', false));
 
   async function clearPrivate() {
     if (!hasCaches) return;
     await Promise.all([caches.delete(DATA), caches.delete(MUSIC), caches.delete('player-covers')]);
+    autoSet.clear(); saveAuto();
   }
 
   window.PlayerOffline = {
-    scan, save, remove, clearAll, usage, status, flush, clearPrivate,
+    scan, save, remove, clearAll, usage, status, flush, clearPrivate, probe, check, repair, extrasMissing,
+    online: () => online,
+    autoIds: () => [...autoSet].filter(id => saved.has(id)),
+    isAuto: (id) => autoSet.has(id),
     has: (id) => saved.has(id),
     ids: () => [...saved.keys()],
     pending: () => readBox().length,

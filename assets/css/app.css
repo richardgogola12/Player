@@ -782,3 +782,14 @@ body.sel-open .main { padding-bottom: calc(var(--pl-player-h) + var(--pl-nav-h) 
 
 .dz-touch { display: none; }
 @media (hover: none) and (pointer: coarse) { .dz-mouse { display: none; } .dz-touch { display: inline; } }
+
+/* ---------- kontrola offline ---------- */
+.off-check-list { list-style: none; padding: 0; margin: 0 0 8px; font-size: .88rem; }
+.off-check-list li { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; }
+.off-check-list li i { margin-top: 2px; }
+/* ---------- režim kiosk (zamknutý prehrávač) ---------- */
+.kiosk .sidebar a[href="#upload"], .kiosk .sidebar a[href="#settings"], .kiosk .sidebar a[href$="admin.php"], .kiosk .sidebar [data-action^="folder-new"], .kiosk .sidebar [data-action="new-playlist"],
+.kiosk .bottom-nav a[href="#upload"], .kiosk .bottom-nav a[href="#more"], .kiosk .topbar .dropdown, .kiosk [data-ctx], .kiosk [data-drag], .kiosk .pl-drag, .kiosk [data-tree-menu], .kiosk [data-plf-menu],
+.kiosk [data-action="sel-start"], .kiosk .vh-actions .dropdown, .kiosk .vh-actions > :not([data-action="play-all"]):not([data-action="shuffle-all"]), .kiosk [data-note-edit], .kiosk [data-action="dock-note-edit"],
+.kiosk .side-resizer, .kiosk .dock-tools { display: none !important; }
+.kiosk .bottom-nav { justify-content: space-around; }

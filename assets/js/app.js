@@ -40,6 +40,7 @@
   const audioB = new Audio();
   audioB.preload = 'auto';
   const STORE_KEY = 'player.state.' + USER.id;
+  const isOn = () => (P.isOnline ? P.isOnline() : navigator.onLine);
   const OFF = window.PlayerOffline || { has: () => false, save() {}, remove() {}, clearAll() {}, scan: async () => {}, usage: async () => ({}), status: () => ({}), flush: async () => {}, clearPrivate: async () => {}, pending: () => 0, on() {}, ids: () => [], supported: false };
   const Engine = window.PlayerAudio ? window.PlayerAudio.Engine : null;
   if (Engine) Engine.attach(audio, audioB);
@@ -49,8 +50,10 @@
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
     endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
-    protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true },
+    protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
     vu: 'led', vuColors: 'classic',
+    autoResume: true, watchdog: true, wakeLock: 'off',
+    offAuto: { fav: false, pls: [], recent: 0, wifi: false },
     an: { style: 'bars', bars: 48, colors: 'accent', sens: 50, smooth: 0.75, scale: 'log', peaks: true, gap: 2, np: true, list: true, listSize: 'm', pin: false }
   };
   const PREFS_KEY = 'player.prefs.' + USER.id;
@@ -86,6 +89,7 @@
     keys.slice(0, -1).forEach(k => { o = o[k]; });
     o[keys[keys.length - 1]] = value;
     savePrefs(); applyPrefs();
+    if (path.startsWith('offAuto')) scheduleAutoSync(500);
   }
   function applyPrefs() {
     const p = S.prefs, root = document.documentElement;
@@ -106,6 +110,7 @@
     if (pin) { pin.classList.toggle('active', !!p.an.pin); pin.innerHTML = `<i class="bi ${p.an.pin ? 'bi-pin-angle-fill' : 'bi-pin-angle'}"></i>`; pin.title = p.an.pin ? 'Odopnúť vizualizáciu' : 'Pripnúť – vizualizácia bude vždy viditeľná'; }
     if (S.loaded) renderNote();
     updateProtect();
+    updateWakeLock();
     if (!audio.paused) ensureEq();
     if (window.PlayerAudio) window.PlayerAudio.kick();
   }
@@ -167,8 +172,8 @@
     S.tracks = list;
     S.byId = new Map(list.map(t => [t.id, t]));
   }
-  async function reloadTracks() { const r = await P.api('tracks'); setTracks(r.tracks); if (Array.isArray(r.order)) S.customOrder = r.order; }
-  async function reloadPlaylists() { S.playlists = (await P.api('playlists')).playlists; renderSidePlaylists(); }
+  async function reloadTracks() { const r = await P.api('tracks'); setTracks(r.tracks); if (Array.isArray(r.order)) S.customOrder = r.order; scheduleAutoSync(); }
+  async function reloadPlaylists() { S.playlists = (await P.api('playlists')).playlists; renderSidePlaylists(); scheduleAutoSync(); }
 
   const T = (id) => S.byId.get(id);
   const current = () => T(S.queue[S.qi]);
@@ -203,7 +208,7 @@
 
   function playIndex(i, autoplay = true, startAt = 0) {
     if (i < 0 || i >= S.queue.length) return;
-    if (autoplay && !navigator.onLine && !OFF.has(S.queue[i])) {
+    if (autoplay && !isOn() && !OFF.has(S.queue[i])) {
       let j = i;
       while (j < S.queue.length && !OFF.has(S.queue[j])) j++;
       if (j >= S.queue.length) { P.toast('Bez internetu sa dajú prehrať len skladby uložené offline.', 'warning', 5000); return; }
@@ -211,10 +216,13 @@
       i = j;
     }
     if (S.queue[i] !== S.queue[S.qi]) S.afterThis = '';
+    if (S.queue[i] !== REC.trackId) { REC.tries = 0; REC.trackId = S.queue[i]; REC.okFor = 0; }
+    REC.still = 0; REC.waitOnline = null;
     S.qi = i;
     const t = current();
     if (!t) return;
     S.countedPlay = false;
+    if (autoplay) noteRecent(t.id);
     if (XF.on && !XF.starting) xfadeStop();
     XF.gapFor = 0;
     audio.src = `${BASE}stream.php?id=${t.id}`;
@@ -353,7 +361,7 @@
   async function guard(kind, fn) {
     const mode = guardMode(kind);
     if (mode === 'allow') return fn();
-    if (mode === 'block') { P.toast(lockOn() ? '🔒 Prehrávač je zamknutý. Odomknete ho podržaním zámku.' : 'Táto akcia je v Nastaveniach → Ochrana prehrávania zakázaná.', 'warning'); return; }
+    if (mode === 'block') { P.toast(lockOn() ? (PROT().pin ? '🔒 Prehrávač je zamknutý. Odomknete ho ťuknutím na zámok a zadaním PIN.' : '🔒 Prehrávač je zamknutý. Odomknete ho podržaním zámku.') : 'Táto akcia je v Nastaveniach → Ochrana prehrávania zakázaná.', 'warning'); return; }
     if (protBusy) return;
     protBusy = true;
     try {
@@ -386,7 +394,61 @@
   function updateProtect() {
     const on = !!PROT().on;
     document.documentElement.classList.toggle('protect-on', on);
+    document.documentElement.classList.toggle('kiosk', on && !!PROT().kiosk);
+    if (on && PROT().kiosk && KIOSK_BLOCKED.includes(route.name)) location.hash = '#library';
     updateStatus();
+  }
+  const KIOSK_BLOCKED = ['upload', 'settings', 'more'];
+  /** PIN zámku – ukladá sa len jeho odtlačok (SHA-256), nie samotný PIN. */
+  async function pinHash(pin) {
+    const txt = 'player-pin:' + USER.id + ':' + pin;
+    if (window.crypto && crypto.subtle) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+      return 's1:' + [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    let h = 2166136261; for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return 'f1:' + (h >>> 0).toString(16);
+  }
+  const PINTRY = { bad: 0, until: 0 };
+  async function askPin(title, text) {
+    if (Date.now() < PINTRY.until) { P.toast(`Príliš veľa pokusov. Skúste o ${Math.ceil((PINTRY.until - Date.now()) / 1000)} s.`, 'warning'); return null; }
+    const inp = $('#dlg-input'); inp.inputMode = 'numeric';
+    const v = await dialog({ title, text, input: '', password: true, ok: 'Potvrdiť' });
+    inp.inputMode = '';
+    return v;
+  }
+  /** Overí PIN (ak je nastavený). Vráti true, ak je správny alebo PIN nie je nastavený. */
+  async function verifyPin(title = '🔒 Odomknúť prehrávač') {
+    if (!PROT().pin) return true;
+    const v = await askPin(title, PINTRY.bad ? 'Nesprávny PIN. Skúste znova.' : 'Zadajte PIN zámku.');
+    if (v === null || v === '') return false;
+    if (await pinHash(v) === PROT().pin) { PINTRY.bad = 0; return true; }
+    PINTRY.bad++;
+    if (PINTRY.bad >= 5) { PINTRY.bad = 0; PINTRY.until = Date.now() + 30000; P.toast('Nesprávny PIN 5×. Ďalší pokus o 30 s.', 'danger'); }
+    else P.toast('Nesprávny PIN', 'danger');
+    return false;
+  }
+  async function unlockPlayer() {
+    if (!await verifyPin()) return;
+    S.prefs.protect = Object.assign({}, PROT(), { on: false }); savePrefs(); applyPrefs();
+    P.toast('🔓 Odomknuté – platia nastavenia ochrany pre jednotlivé funkcie');
+    if (navigator.vibrate) try { navigator.vibrate(20); } catch (e) { /* ignore */ }
+    if (route.name === 'settings') render();
+  }
+  async function setPin() {
+    if (PROT().pin && !await verifyPin('Zmeniť PIN')) return;
+    const a = await askPin('Nový PIN zámku', 'Zadajte 4 až 8 číslic.');
+    if (!a) return;
+    if (!/^\d{4,8}$/.test(a)) { P.toast('PIN musí mať 4 až 8 číslic.', 'warning'); return; }
+    const b = await askPin('Nový PIN zámku', 'Zadajte PIN ešte raz pre kontrolu.');
+    if (b !== a) { P.toast('PIN sa nezhoduje.', 'warning'); return; }
+    S.prefs.protect = Object.assign({}, PROT(), { pin: await pinHash(a) }); savePrefs();
+    P.toast('PIN zámku je nastavený', 'success'); render();
+  }
+  async function clearPin() {
+    if (!PROT().pin || !await verifyPin('Zrušiť PIN')) return;
+    S.prefs.protect = Object.assign({}, PROT(), { pin: '' }); savePrefs();
+    P.toast('PIN zrušený – zámok sa odomyká podržaním'); render();
   }
 
   // ------------------------------------------------------------------ stavový pás (základné nastavenia vždy na očiach)
@@ -421,13 +483,11 @@
     document.addEventListener('pointerdown', (e) => {
       const b = e.target.closest('[data-protect-chip], [data-protect-btn]'); if (!b) return;
       longDone = false;
-      if (!PROT().on) return;
+      if (!PROT().on || PROT().pin) return;
       b.classList.add('holding');
       timer = setTimeout(() => {
         longDone = true; b.classList.remove('holding');
-        S.prefs.protect = Object.assign({}, PROT(), { on: false }); savePrefs(); applyPrefs();
-        P.toast('🔓 Odomknuté – platia nastavenia ochrany pre jednotlivé funkcie');
-        if (navigator.vibrate) navigator.vibrate(20);
+        unlockPlayer();
       }, 800);
     });
     const cancel = () => { clearTimeout(timer); $$('.holding').forEach(x => x.classList.remove('holding')); };
@@ -435,9 +495,9 @@
     document.addEventListener('click', (e) => {
       const b = e.target.closest('[data-protect-chip], [data-protect-btn]'); if (!b) return;
       if (longDone) { longDone = false; return; }
-      if (PROT().on) { P.toast('🔒 Zámok je zapnutý. Odomknete ho podržaním (asi 1 sekundu).'); return; }
+      if (PROT().on) { if (PROT().pin) unlockPlayer(); else P.toast('🔒 Zámok je zapnutý. Odomknete ho podržaním (asi 1 sekundu).'); return; }
       S.prefs.protect = Object.assign({}, PROT(), { on: true }); savePrefs(); applyPrefs();
-      P.toast('🔒 Zamknuté – prehrávanie sa nedá zastaviť, preskočiť ani zavrieť. Odomknete podržaním zámku.');
+      P.toast('🔒 Zamknuté – prehrávanie sa nedá zastaviť, preskočiť ani zavrieť. ' + (PROT().pin ? 'Odomknete ťuknutím na zámok a PIN.' : 'Odomknete podržaním zámku.'));
     });
   })();
 
@@ -718,7 +778,7 @@
     const xf = +S.prefs.xfade || 0;
     // načítať ďalšiu skladbu dopredu, aby prechod nemal medzeru
     const nid = nextTrackId();
-    if (nid && XF.prefetched !== nid && left < 25 && !OFF.has(nid) && navigator.onLine && (xf > 0 || S.prefs.gapless)) {
+    if (nid && XF.prefetched !== nid && left < 25 && !OFF.has(nid) && isOn() && (xf > 0 || S.prefs.gapless)) {
       XF.prefetched = nid;
       fetch(`${BASE}stream.php?id=${nid}`, { credentials: 'same-origin' }).then(r => r.blob()).catch(() => {});
     }
@@ -772,7 +832,7 @@
     document.body.classList.toggle('casting', CAST.on);
   }
   async function castPrepare(t) {
-    if (!CAST.el || !t || CAST.forId === t.id || !navigator.onLine) return;
+    if (!CAST.el || !t || CAST.forId === t.id || !isOn()) return;
     CAST.forId = t.id;
     try {
       const r = await P.api('cast_url', { id: t.id }, { noQueue: true, noReauth: true });
@@ -894,12 +954,95 @@
     if (gain > 0 && peak > 0) gain = Math.min(gain, -20 * Math.log10(peak) - 0.3);
     return { gain: Math.round(gain * 100) / 100, peak: Math.round(peak * 10000) / 10000 };
   }
-  audio.addEventListener('error', () => {
+  audio.addEventListener('error', async () => {
     const t = current();
     if (!t || !audio.src) return;
+    const code = audio.error ? audio.error.code : 0;
+    // výpadok siete (alebo skladba nie je v zariadení a sme offline) → obnoviť / pokračovať uloženou skladbou
+    if (code === 2 || (!OFF.has(t.id) && !(await OFF.probe()))) { recover('error'); return; }
     P.toast(`Skladbu „${t.title}“ sa nepodarilo prehrať (${t.format.toUpperCase()}).`, 'danger', 5000);
     if (S.prefs.skipUnsupported) setTimeout(() => next(true), 800);
   });
+
+  // ------------------------------------------------------------------ odolné prehrávanie
+  // 1) pokračovanie po prerušení (telefonát, odpojené slúchadlá, iná aplikácia), 2) strážca zaseknutia, 3) výpadok siete
+  const REC = { tries: 0, trackId: 0, busy: false, lastT: -1, still: 0, okFor: 0, waitOnline: null, intr: 0, intrTimer: null };
+  const nativePause = audio.pause.bind(audio);
+  audio.pause = function () { S.intentPause = Date.now(); return nativePause(); };
+  audio.addEventListener('loadstart', () => { S.intentPause = Date.now(); });
+  audio.addEventListener('pause', () => {
+    if (audio.ended || !current() || CAST.on) return;
+    if (Date.now() - (S.intentPause || 0) < 700) { REC.intr = 0; return; }
+    if (!S.prefs.autoResume) return;
+    REC.intr = Date.now(); tryResume(1200);
+  });
+  audio.addEventListener('play', () => { REC.intr = 0; clearTimeout(REC.intrTimer); });
+  function tryResume(delay = 3000) {
+    clearTimeout(REC.intrTimer);
+    if (!REC.intr) return;
+    if (Date.now() - REC.intr > 10 * 60000) { REC.intr = 0; return; }
+    REC.intrTimer = setTimeout(() => {
+      if (!REC.intr || !audio.paused || audio.ended || !current()) { REC.intr = 0; return; }
+      audio.play().then(() => { REC.intr = 0; P.toast('▶ Prehrávanie pokračuje po prerušení', 'secondary', 2500); }).catch(() => tryResume(3000));
+    }, delay);
+  }
+  const resumeSoon = () => { if (REC.intr) tryResume(300); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeSoon(); });
+  window.addEventListener('focus', resumeSoon);
+  try { if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', resumeSoon); } catch (e) { /* ignore */ }
+
+  /** Obnoví prehrávanie: online → načítať skladbu znova na tom istom mieste; offline → ďalšia skladba uložená v zariadení. */
+  async function recover(reason) {
+    const t = current(); if (!t || REC.busy || CAST.on) return;
+    REC.busy = true;
+    try {
+      const pos = audio.currentTime || 0;
+      const on = OFF.has(t.id) ? true : await OFF.probe();
+      if (!on) {
+        let j = S.qi + 1; while (j < S.queue.length && !OFF.has(S.queue[j])) j++;
+        if (j < S.queue.length) { P.toast('Bez internetu – pokračujem skladbou uloženou v zariadení', 'warning', 5000); playIndex(j); }
+        else { REC.waitOnline = { id: t.id, pos }; P.toast('Vypadol internet. Prehrávanie bude pokračovať hneď po pripojení.', 'warning', 6000); }
+        return;
+      }
+      if (REC.tries >= 3) {
+        REC.tries = 0;
+        P.toast(`Skladbu „${t.title}“ sa nedarí prehrať${S.prefs.skipUnsupported ? ' – preskakujem' : ''}.`, 'danger', 5000);
+        if (S.prefs.skipUnsupported) next(false, true);
+        return;
+      }
+      REC.tries++;
+      if (reason === 'stall') P.toast('Prehrávanie sa zaseklo – obnovujem…', 'secondary', 2500);
+      playIndex(S.qi, true, pos);
+    } finally { REC.busy = false; }
+  }
+  // strážca: skladba „hrá“, ale čas sa nehýbe
+  setInterval(() => {
+    if (!S.prefs.watchdog || audio.paused || audio.ended || !current() || CAST.on || seeking || document.querySelector('.modal.show')) { REC.still = 0; REC.lastT = audio.currentTime; return; }
+    const t = audio.currentTime;
+    if (Math.abs(t - REC.lastT) < 0.05) REC.still += 2;
+    else { REC.still = 0; REC.okFor += 2; if (REC.okFor > 20) REC.tries = 0; }
+    REC.lastT = t;
+    if (REC.still >= 12) { REC.still = 0; REC.okFor = 0; recover('stall'); }
+  }, 2000);
+  function onBackOnline() {
+    const w = REC.waitOnline; REC.waitOnline = null;
+    if (w && current() && current().id === w.id && (audio.paused || audio.readyState < 3)) { P.toast('Internet je späť – pokračujem', 'success', 2500); playIndex(S.qi, true, w.pos); }
+  }
+
+  // ------------------------------------------------------------------ obrazovka nezhasne (Wake Lock)
+  const WL = { s: null, busy: false };
+  async function updateWakeLock() {
+    if (!('wakeLock' in navigator) || WL.busy) return;
+    const m = S.prefs.wakeLock;
+    const want = document.visibilityState === 'visible' && (m === 'always' || (m === 'playing' && !audio.paused) || (m === 'np' && document.body.classList.contains('np-open')));
+    WL.busy = true;
+    try {
+      if (want && !WL.s) { WL.s = await navigator.wakeLock.request('screen'); WL.s.addEventListener('release', () => { WL.s = null; }); }
+      else if (!want && WL.s) { const x = WL.s; WL.s = null; await x.release(); }
+    } catch (e) { WL.s = null; } finally { WL.busy = false; }
+  }
+  ['play', 'pause', 'ended'].forEach(ev => audio.addEventListener(ev, () => setTimeout(updateWakeLock, 50)));
+  document.addEventListener('visibilitychange', () => setTimeout(updateWakeLock, 50));
   setInterval(() => { if (!audio.paused) saveState(); }, 5000);
   window.addEventListener('pagehide', saveState);
 
@@ -1400,6 +1543,7 @@
   document.body.appendChild(ctxMenu);
   let ctxTrack = null, ctxOpts = {};
   function openCtx(btn, trackId, opts = {}) {
+    if (document.documentElement.classList.contains('kiosk')) return;
     ctxTrack = T(trackId); ctxOpts = opts;
     if (!ctxTrack) return;
     const items = [
@@ -1499,6 +1643,7 @@
     updateFav();
     $$(`.track-row[data-id="${t.id}"] .fav-btn`).forEach(b => { b.innerHTML = favIcon(t); b.classList.toggle('on', t.fav); });
     try { await P.api('favorite', { id: t.id, on: t.fav }); } catch (e) { t.fav = !t.fav; updateFav(); P.toast(e.message, 'danger'); }
+    if ((S.prefs.offAuto || {}).fav) scheduleAutoSync();
     if (route.name === 'favorites') render();
   }
 
@@ -2324,6 +2469,7 @@
     $('.main').classList.toggle('on-visualizer', route.name === 'visualizer');
     $('.main').classList.toggle('note-route', !!searching || DOCK_ROUTES.includes(route.name) || !!(S.prefs.an.pin && S.prefs.an.list && route.name !== 'visualizer'));
     if (window.PlayerAudio) window.PlayerAudio.kick();
+    if (document.documentElement.classList.contains('kiosk') && KIOSK_BLOCKED.includes(route.name)) { location.hash = '#library'; return; }
     if (searching) { if (SEL.on) selExit(); renderSearch(view, q); setActiveNav(); updateOfflineBtns(); return; }
     const fn = VIEWS[route.name] || VIEWS.library;
     fn(view, route.arg);
@@ -2483,6 +2629,7 @@
           <li><button class="dropdown-item" data-action="pl-queue" data-id="${pl.id}"><i class="bi bi-list-ol"></i> Pridať do fronty</button></li>
           <li><button class="dropdown-item" data-action="pl-share" data-id="${pl.id}"><i class="bi bi-share"></i> Zdieľať odkazom</button></li>
           <li><a class="dropdown-item" href="#upload/pl:${pl.id}:"><i class="bi bi-cloud-arrow-up"></i> Nahrať sem hudbu</a></li>
+          <li><button class="dropdown-item" data-action="off-auto-pl" data-id="${pl.id}"><i class="bi ${((S.prefs.offAuto || {}).pls || []).map(Number).includes(pl.id) ? 'bi-check2-square' : 'bi-cloud-check'}"></i> Automaticky udržiavať offline</button></li>
           <li><button class="dropdown-item" data-action="plf-new" data-id="${pl.id}"><i class="bi bi-folder-plus"></i> Nová zložka pre skladby</button></li>
           <li><button class="dropdown-item" data-action="pl-move" data-key="p:${pl.id}"><i class="bi bi-folder-symlink"></i> Presunúť playlist do zložky</button></li>
           <li><button class="dropdown-item text-danger" data-action="pl-delete" data-id="${pl.id}"><i class="bi bi-trash"></i> Zmazať playlist</button></li></ul></div>` })
@@ -3166,7 +3313,7 @@
     if (window.confirm('Všetky tieto skladby sú uložené offline. Odstrániť ich zo zariadenia?')) { await OFF.remove(list.map(t => t.id)); P.toast('Odstránené z offline'); }
   }
   function updateNetBadge() {
-    const on = navigator.onLine, pend = OFF.pending();
+    const on = isOn(), pend = OFF.pending();
     document.documentElement.classList.toggle('is-offline', !on);
     const b = $('#net-badge');
     b.hidden = on && !pend;
@@ -3186,7 +3333,11 @@
       offRenderTimer = setTimeout(() => { if ($('.track-row') || route.name === 'offline') render(); else updateOfflineBtns(); }, 150);
     } else if (type === 'outbox' || type === 'online') {
       updateNetBadge();
-      if (type === 'online') { P.toast(d ? 'Ste opäť online' : 'Ste offline – hrajú skladby uložené v zariadení', d ? 'success' : 'warning'); if (!$('#modal-notes.show')) render(); }
+      if (type === 'online') {
+        P.toast(d ? 'Ste opäť online' : 'Ste offline – hrajú skladby uložené v zariadení', d ? 'success' : 'warning');
+        if (d) { onBackOnline(); pumpUploads(); scheduleAutoSync(1500); }
+        if (!$('#modal-notes.show') && !$('.modal.show')) render();
+      }
     } else if (type === 'synced') {
       updateNetBadge();
       P.toast(`Zmeny urobené offline boli odoslané (${d})`, 'success');
@@ -3194,8 +3345,73 @@
     }
   });
   window.addEventListener('offline', updateNetBadge);
-  window.addEventListener('online', updateNetBadge);
 
+
+  /* ---------- automatické ukladanie offline ---------- */
+  const RECENT_KEY = 'player.off.recent.' + USER.id;
+  const recentIds = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { return []; } };
+  function noteRecent(id) {
+    const n = (S.prefs.offAuto || {}).recent || 0; if (!n) return;
+    const l = [id].concat(recentIds().filter(x => x !== id)).slice(0, 200);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(l)); } catch (e) { /* ignore */ }
+    scheduleAutoSync(3000);
+  }
+  /** Skladby, ktoré majú byť podľa nastavení v zariadení. */
+  function offWanted() {
+    const o = S.prefs.offAuto || {}, ids = new Set();
+    if (o.fav) S.tracks.forEach(t => { if (t.fav) ids.add(t.id); });
+    (o.pls || []).forEach(pid => { const pl = S.playlists.find(p => p.id === +pid); if (pl) pl.tracks.forEach(id => ids.add(id)); });
+    if (o.recent) recentIds().filter(id => S.byId.has(id)).slice(0, o.recent).forEach(id => ids.add(id));
+    return [...ids].map(T).filter(Boolean);
+  }
+  let autoTimer = null;
+  function scheduleAutoSync(ms = 2000) { clearTimeout(autoTimer); autoTimer = setTimeout(autoSync, ms); }
+  function autoSync() {
+    if (!S.loaded || !OFF.supported || !isOn()) return;
+    const o = S.prefs.offAuto || {};
+    const c = navigator.connection;
+    if (o.wifi && c && (c.type === 'cellular' || c.saveData)) return;
+    const w = offWanted(), ws = new Set(w.map(t => t.id));
+    const miss = w.filter(t => !OFF.has(t.id));
+    if (miss.length) OFF.save(miss, { auto: true });
+    const cur = current();
+    const drop = (OFF.autoIds ? OFF.autoIds() : []).filter(id => !ws.has(id) && !(cur && cur.id === id));
+    if (drop.length) OFF.remove(drop);
+  }
+  setInterval(() => scheduleAutoSync(100), 5 * 60000);
+  function toggleAutoPl(id) {
+    const o = Object.assign({}, S.prefs.offAuto || {}); const l = (o.pls || []).map(Number);
+    o.pls = l.includes(id) ? l.filter(x => x !== id) : l.concat([id]);
+    S.prefs.offAuto = o; savePrefs(); scheduleAutoSync(300);
+    P.toast(o.pls.includes(id) ? 'Playlist sa bude automaticky udržiavať offline (aj nové skladby)' : 'Automatické ukladanie playlistu vypnuté – automaticky uložené skladby sa odstránia');
+    render();
+  }
+
+  /* ---------- kontrola pripravenosti na offline ---------- */
+  async function offCheck() {
+    const box = $('#off-check'); if (!box) return;
+    box.innerHTML = '<div class="small text-body-secondary"><span class="spinner-border spinner-border-sm"></span> Kontrolujem…</div>';
+    const r = await OFF.check(S.byId, offWanted());
+    if (!$('#off-check')) return;
+    const row = (ok, text) => `<li class="${ok ? 'ok' : 'bad'}"><i class="bi ${ok ? 'bi-check-circle-fill text-success' : 'bi-exclamation-triangle-fill text-warning'}"></i> ${text}</li>`;
+    box.innerHTML = `<ul class="off-check-list">
+      ${row(r.sw, r.sw ? 'Aplikácia beží v offline režime (service worker)' : 'Offline režim nie je aktívny – obnovte stránku (potrebné HTTPS)')}
+      ${row(r.shell && r.assets === r.assetsTotal, r.shell && r.assets === r.assetsTotal ? 'Aplikácia je uložená v zariadení' : `Aplikácia nie je celá uložená (${r.assets}/${r.assetsTotal} súborov${r.shell ? '' : ', chýba hlavná stránka'})`)}
+      ${row(!r.data.length, !r.data.length ? 'Knižnica a playlisty sú uložené' : 'Chýbajú údaje knižnice')}
+      ${row(r.persisted, r.persisted ? 'Úložisko je trvalé – prehliadač ho sám nevymaže' : 'Úložisko nie je trvalé – pri nedostatku miesta ho prehliadač môže vymazať (pomôže inštalácia aplikácie)')}
+      ${row(!r.extrasMissing.length, !r.extrasMissing.length ? `Uložené skladby (${r.saved}) majú obaly, texty aj poznámky` : `${r.extrasMissing.length} ${plural(r.extrasMissing.length, 'uloženej skladbe', 'uloženým skladbám', 'uloženým skladbám')} chýba obal, text alebo poznámka`)}
+      ${row(!r.wantedMissing.length, !r.wantedMissing.length ? 'Všetko z automatického ukladania je v zariadení' : `Z automatického ukladania ešte chýba ${r.wantedMissing.length} ${plural(r.wantedMissing.length, 'skladba', 'skladby', 'skladieb')}`)}
+    </ul>
+    <div class="fw-semibold ${r.ok ? 'text-success' : 'text-warning-emphasis'} mb-2">${r.ok ? '✅ Pripravené – všetko funguje aj bez internetu' : 'Niečo chýba'}</div>
+    ${r.ok ? '' : `<button class="btn btn-sm btn-primary btn-pill" data-action="off-repair"${isOn() ? '' : ' disabled'}><i class="bi bi-magic"></i> Doplniť chýbajúce</button>${isOn() ? '' : ' <small class="text-body-secondary">(potrebný internet)</small>'}`}`;
+  }
+  async function offRepair() {
+    const box = $('#off-check');
+    if (box) box.innerHTML = '<div class="small text-body-secondary"><span class="spinner-border spinner-border-sm"></span> Dopĺňam…</div>';
+    await OFF.repair(S.byId, offWanted());
+    P.toast('Doplnené. Skladby sa ešte môžu sťahovať na pozadí.', 'success');
+    offCheck();
+  }
   async function renderOffline(view) {
     viewTitle = 'Offline';
     const list = sortTracks(S.tracks.filter(t => OFF.has(t.id)), 'artist');
@@ -3216,16 +3432,30 @@
           </div>
         </div></div></div>
         <div class="col-lg-5"><div class="card h-100"><div class="card-body">
-          <h2 class="h5"><i class="bi bi-arrow-repeat"></i> Synchronizácia</h2>
+          <h2 class="h5"><i class="bi bi-ui-checks"></i> Pripravenosť na offline</h2>
+          <div id="off-check"></div>
+          <h2 class="h5 mt-3"><i class="bi bi-arrow-repeat"></i> Synchronizácia</h2>
           <div class="small" id="off-sync"></div>
           <p class="small text-body-secondary mt-2 mb-0">Bez internetu funguje celý prehrávač: knižnica, playlisty, poznámky a uložené skladby. Obľúbené, poznámky, playlisty, nastavenia a história sa uložia v zariadení a odošlú sa hneď, ako budete online. Nahrávanie a úpravy skladieb vyžadujú internet.</p>
         </div></div></div>
       </div>
+      <div class="card mb-4"><div class="card-body">
+        <h2 class="h5"><i class="bi bi-magic"></i> Automaticky udržiavať v zariadení</h2>
+        <p class="small text-body-secondary">Vybrané skladby sa stiahnu samé, keď ste online – aj nové, ktoré pribudnú. Keď výber zrušíte, automaticky uložené skladby sa odstránia (ručne uložené zostanú).</p>
+        <div class="row g-2 align-items-end">
+          <div class="col-sm-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="oa-fav" data-pref="offAuto.fav"><label class="form-check-label" for="oa-fav"><i class="bi bi-heart"></i> Obľúbené</label></div></div>
+          <div class="col-sm-4"><label class="small w-100">Naposledy prehrané<select class="form-select form-select-sm" data-pref="offAuto.recent" data-num><option value="0">Neukladať</option><option value="10">10 skladieb</option><option value="25">25 skladieb</option><option value="50">50 skladieb</option><option value="100">100 skladieb</option></select></label></div>
+          <div class="col-sm-4"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="oa-wifi" data-pref="offAuto.wifi"><label class="form-check-label" for="oa-wifi">Len cez Wi-Fi (ak to zariadenie vie zistiť)</label></div></div>
+        </div>
+        ${S.playlists.length ? `<div class="small fw-semibold mt-3 mb-1">Playlisty</div><div class="d-flex flex-wrap gap-2">${orderedPlaylists().map(pl => { const on = ((S.prefs.offAuto || {}).pls || []).map(Number).includes(pl.id); return `<button type="button" class="btn btn-sm btn-pill ${on ? 'btn-primary' : 'btn-outline-secondary'}" data-action="off-auto-pl" data-id="${pl.id}" aria-pressed="${on}"><i class="bi ${on ? 'bi-check2' : 'bi-plus'}"></i> ${esc(pl.name)}</button>`; }).join('')}</div>` : ''}
+      </div></div>
       <div id="list"></div>`;
+    bindPrefs(view);
+    offCheck();
     trackList($('#list', view), list, { context: 'Offline', empty: '<div class="empty"><i class="bi bi-cloud-arrow-down"></i><p>Zatiaľ nemáte nič uložené offline. Pri albume, playliste alebo interpretovi kliknite na „Uložiť offline“, alebo v menu <i class="bi bi-three-dots-vertical"></i> pri skladbe zvoľte „Uložiť offline“.</p></div>' });
     const pend = OFF.pending();
-    $('#off-sync', view).innerHTML = (navigator.onLine ? '<span class="text-success"><i class="bi bi-wifi"></i> Online</span>' : '<span class="text-warning"><i class="bi bi-wifi-off"></i> Offline</span>')
-      + ` · ${pend ? `čaká na odoslanie: <b>${pend}</b> ${plural(pend, 'zmena', 'zmeny', 'zmien')}${navigator.onLine ? ' <button class="btn btn-link btn-sm p-0 align-baseline" data-action="offline-sync">Odoslať teraz</button>' : ''}` : 'všetky zmeny sú odoslané'}`;
+    $('#off-sync', view).innerHTML = (isOn() ? '<span class="text-success"><i class="bi bi-wifi"></i> Online</span>' : '<span class="text-warning"><i class="bi bi-wifi-off"></i> Offline</span>')
+      + ` · ${pend ? `čaká na odoslanie: <b>${pend}</b> ${plural(pend, 'zmena', 'zmeny', 'zmien')}${isOn() ? ' <button class="btn btn-link btn-sm p-0 align-baseline" data-action="offline-sync">Odoslať teraz</button>' : ''}` : 'všetky zmeny sú odoslané'}`;
     const u = await OFF.usage();
     const box = $('#off-usage', view); if (!box) return;
     const pct = u.quota ? Math.min(100, Math.round(u.usage / u.quota * 100)) : 0;
@@ -3239,7 +3469,7 @@
   $$('form[action$="logout.php"]').forEach(f => f.addEventListener('submit', async (e) => {
     if (f.dataset.ready) return;
     e.preventDefault();
-    if (!navigator.onLine) { P.toast('Na odhlásenie je potrebný internet.', 'warning'); return; }
+    if (!isOn()) { P.toast('Na odhlásenie je potrebný internet.', 'warning'); return; }
     if (OFF.pending()) await OFF.flush();
     if (OFF.ids().length && !window.confirm('Odhlásením sa z tohto zariadenia odstránia aj skladby uložené offline. Pokračovať?')) return;
     await OFF.clearPrivate();
@@ -3469,6 +3699,7 @@
     return { tree, fid: cur };
   }
   let placeChain = Promise.resolve();
+  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id) };
   window.PlayerUpload = { queue: (files, dest) => queueUploads(files, dest), target: (el) => { const t = dropTarget(el); return t && t.dest; } };
   async function placeUploaded(item, tid) {
     const d = item.dest; if (!d) return;
@@ -3501,6 +3732,38 @@
 
   const uploads = [];
   let uploadsRunning = 0;
+  /* ---------- nahrávanie bez internetu: fronta v IndexedDB, odošle sa po pripojení (aj po zatvorení aplikácie) ---------- */
+  const UPQ = (() => {
+    let dbp = null;
+    const db = () => dbp || (dbp = new Promise((res, rej) => {
+      if (!window.indexedDB) return rej(new Error('no idb'));
+      const r = indexedDB.open('player-upq-' + USER.id, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'k' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+    const tx = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction('items', mode); const out = fn(t.objectStore('items')); t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error); }); };
+    return {
+      put: (it) => tx('readwrite', st => st.put({ k: it.k, file: it.file, path: it.path, dest: it.dest || null, lrc: it.lrc || null, at: Date.now() })).catch(() => {}),
+      del: (k) => tx('readwrite', st => st.delete(k)).catch(() => {}),
+      all: () => tx('readonly', st => st.getAll()).catch(() => [])
+    };
+  })();
+  async function restoreUploads() {
+    const items = await UPQ.all();
+    if (!items || !items.length) return;
+    const have = new Set(uploads.map(u => u.k));
+    let n = 0;
+    items.forEach(it => {
+      if (have.has(it.k) || !it.file) return;
+      const ext = (it.file.name.split('.').pop() || '').toLowerCase();
+      uploads.push({ k: it.k, file: it.file, path: it.path || '', ext, status: 'čaká', progress: 0, error: null, warn: 'Obnovené – čakalo na internet', lrc: it.lrc || null, dest: it.dest || null });
+      n++;
+    });
+    if (!n) return;
+    P.toast(`Pokračujem v nahrávaní: ${n} ${plural(n, 'skladba čakala', 'skladby čakali', 'skladieb čakalo')} na internet`, 'secondary', 5000);
+    drawUploads(); pumpUploads();
+  }
+
   function queueUploads(files, dest = null) {
     let added = 0;
     const exts = Object.keys(S.formats);
@@ -3513,13 +3776,15 @@
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       if (ext === 'lrc' && lrcs.size) return;
       if (!exts.includes(ext)) { skipped++; return; }
-      const item = { file: f, path: path || '', ext, status: 'čaká', progress: 0, error: null, warn: null, lrc: lrcs.get(base(f, path)) || null, dest };
+      const item = { k: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), file: f, path: path || '', ext, status: 'čaká', progress: 0, error: null, warn: null, lrc: lrcs.get(base(f, path)) || null, dest };
       added++;
       if (f.size > S.maxUpload) { item.status = 'chyba'; item.error = 'Príliš veľký súbor (' + fmtBytes(f.size) + ')'; }
       else if (!S.formats[ext].native && !S.ffmpeg) item.warn = 'Tento formát prehliadač možno neprehrá.';
+      if (item.status === 'čaká') UPQ.put(item);
       uploads.push(item);
     });
     if (skipped) P.toast(`Preskočené súbory, ktoré nie sú hudba: ${skipped}`, 'secondary');
+    if (added && !isOn()) P.toast('Ste offline – súbory sa nahrajú automaticky, keď bude internet (aj keď aplikáciu zatvoríte).', 'warning', 6000);
     drawUploads();
     pumpUploads();
     return added;
@@ -3531,19 +3796,23 @@
     box.innerHTML = `<div class="d-flex justify-content-between align-items-center mb-2"><strong>Nahrané ${done} / ${uploads.length}</strong>
       <button class="btn btn-sm btn-link" id="clear-uploads">Vyčistiť zoznam</button></div>` + uploads.map((u, i) => `
       <div class="upload-item ${u.status === 'chyba' ? 'err' : u.status === 'hotovo' ? 'ok' : ''}">
-        <div class="d-flex justify-content-between gap-2"><span class="text-truncate">${esc(u.title || u.file.name)}${u.path ? `<small class="text-body-secondary d-block text-truncate"><i class="bi bi-folder2"></i> ${esc(u.path)}</small>` : ''}</span><small class="text-nowrap">${esc(u.status)}</small></div>
+        <div class="d-flex justify-content-between gap-2"><span class="text-truncate">${esc(u.title || u.file.name)}${u.path ? `<small class="text-body-secondary d-block text-truncate"><i class="bi bi-folder2"></i> ${esc(u.path)}</small>` : ''}</span><small class="text-nowrap">${u.status === 'čaká' && !isOn() ? '<i class="bi bi-wifi-off"></i> čaká na internet' : esc(u.status)}</small></div>
         ${u.error ? `<small class="text-danger">${esc(u.error)}</small>` : u.warn ? `<small class="text-warning">${esc(u.warn)}</small>` : ''}
         <div class="progress mt-1" style="height:4px"><div class="progress-bar" style="width:${u.progress}%"></div></div></div>`).join('');
-    $('#clear-uploads').onclick = () => { for (let i = uploads.length - 1; i >= 0; i--) if (!['nahráva sa', 'čítam tagy'].includes(uploads[i].status)) uploads.splice(i, 1); drawUploads(); };
+    $('#clear-uploads').onclick = () => { for (let i = uploads.length - 1; i >= 0; i--) if (!['nahráva sa', 'čítam tagy'].includes(uploads[i].status)) { UPQ.del(uploads[i].k); uploads.splice(i, 1); } drawUploads(); };
   }
+  let pumpTimer = null;
   function pumpUploads() {
+    clearTimeout(pumpTimer);
+    if (!isOn()) { drawUploads(); return; }
     while (uploadsRunning < 2) {
-      const item = uploads.find(u => u.status === 'čaká');
-      if (!item) break;
+      const now = Date.now();
+      const item = uploads.find(u => u.status === 'čaká' && !(u.retryAt > now));
+      if (!item) { const w = uploads.filter(u => u.status === 'čaká' && u.retryAt > now); if (w.length) pumpTimer = setTimeout(pumpUploads, Math.max(1000, Math.min(...w.map(u => u.retryAt)) - now)); break; }
       uploadsRunning++;
       uploadOne(item).finally(async () => {
         uploadsRunning--; drawUploads(); pumpUploads();
-        if (!uploads.some(u => ['čaká', 'nahráva sa', 'čítam tagy'].includes(u.status))) {
+        if (!uploads.some(u => ['čaká', 'nahráva sa', 'čítam tagy'].includes(u.status)) && uploadsRunning === 0) {
           if (item.dest) { await placeChain; await reloadPlaylists().catch(() => {}); const ok = uploads.filter(u => u.dest && u.status === 'hotovo').length; if (ok) P.toast(`Hotovo – nahrané a zaradené: ${ok}`, 'success'); }
           render();
         }
@@ -3597,9 +3866,10 @@
         xhr.upload.onprogress = (e) => { if (e.lengthComputable) { item.progress = Math.round(e.loaded / e.total * 100); const bars = $$('#upload-list .progress-bar'); const idx = uploads.indexOf(item); if (bars[idx]) bars[idx].style.width = item.progress + '%'; } };
         xhr.onload = () => { let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
           if (xhr.status >= 200 && xhr.status < 300 && j && j.track) resolve(j); else reject(new Error((j && j.error) || (xhr.status === 413 ? 'Súbor je pre server príliš veľký' : 'Chyba ' + xhr.status))); };
-        xhr.onerror = () => reject(new Error('Chyba siete'));
+        xhr.onerror = () => { const e = new Error('Chyba siete'); e.network = true; reject(e); };
         xhr.send(fd);
       });
+      UPQ.del(item.k); if (/^(Obnovené|Čaká)/.test(item.warn || '')) item.warn = null;
       S.tracks.push(res.track); S.byId.set(res.track.id, res.track);
       if (S.prefs.rg) RG.enqueue(res.track.id);
       item.status = 'hotovo'; item.progress = 100; item.title = (res.track.artist ? res.track.artist + ' – ' : '') + res.track.title;
@@ -3609,7 +3879,11 @@
         await placeChain;
       }
     } catch (e) {
-      item.status = 'chyba'; item.error = e.message;
+      if (e.network) {
+        // bez internetu / server nedostupný – skúsiť znova neskôr (súbor zostáva uložený v zariadení)
+        item.status = 'čaká'; item.progress = 0; item.retryAt = Date.now() + 15000; item.warn = 'Čaká na internet';
+        if (P.netFail) P.netFail();
+      } else { item.status = 'chyba'; item.error = e.message; UPQ.del(item.k); }
     }
   }
 
@@ -3693,7 +3967,16 @@
               <div class="guard-row"><div><div class="fw-semibold">Zatvorenie karty / obnovenie stránky</div><div class="small text-body-secondary">Text otázky určuje prehliadač</div></div><select class="form-select form-select-sm" data-pref="guards.close"><option value="allow">Bez potvrdenia</option><option value="confirm">Opýtať sa</option></select></div>
             </div>
             <div class="alert alert-secondary small mt-3 mb-0"><i class="bi bi-lock-fill"></i> <b>Zámok</b> v pásiku nad prehrávačom navyše jedným klikom zamkne všetko naraz (pauzu, preskočenie, pretáčanie, Späť). Odomknete ho podržaním.
-              <div class="form-check form-switch mt-2 mb-0"><input class="form-check-input" type="checkbox" id="pf-lock" data-pref="protect.on"><label class="form-check-label" for="pf-lock">Zámok zapnutý</label></div></div>
+              <div class="form-check form-switch mt-2 mb-0"><input class="form-check-input" type="checkbox" id="pf-lock" data-pref="protect.on"${PROT().on && PROT().pin ? ' disabled' : ''}><label class="form-check-label" for="pf-lock">Zámok zapnutý${PROT().on && PROT().pin ? ' <span class="text-body-secondary">(odomknete ťuknutím na zámok a PIN)</span>' : ''}</label></div>
+              <div class="form-check form-switch mt-1 mb-0"><input class="form-check-input" type="checkbox" id="pf-kiosk" data-pref="protect.kiosk"><label class="form-check-label" for="pf-kiosk">Pri zamknutí skryť menu, nastavenia a úpravy (režim kiosk)</label></div>
+              <div class="d-flex flex-wrap align-items-center gap-2 mt-2"><span>PIN na odomknutie: <b>${PROT().pin ? 'nastavený' : 'nie je'}</b></span>
+                <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-action="pin-set"><i class="bi bi-key"></i> ${PROT().pin ? 'Zmeniť PIN' : 'Nastaviť PIN'}</button>
+                ${PROT().pin ? '<button type="button" class="btn btn-sm btn-outline-danger btn-pill" data-action="pin-clear">Zrušiť PIN</button>' : ''}</div></div>
+            <h3 class="h6 mt-3"><i class="bi bi-life-preserver"></i> Odolnosť prehrávania</h3>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-autoresume" data-pref="autoResume"><label class="form-check-label" for="pf-autoresume">Pokračovať po prerušení (telefonát, odpojené slúchadlá, iná aplikácia)</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-watchdog" data-pref="watchdog"><label class="form-check-label" for="pf-watchdog">Strážca – keď sa skladba zasekne alebo vypadne internet, obnoviť ju alebo pokračovať uloženou skladbou</label></div>
+            <label class="small w-100 mt-2">Obrazovka nezhasne<select class="form-select form-select-sm" data-pref="wakeLock"><option value="off">Nie (podľa telefónu)</option><option value="np">Keď je otvorený celoobrazovkový prehrávač</option><option value="playing">Keď hrá hudba</option><option value="always">Vždy, keď je aplikácia otvorená</option></select></label>
+            ${'wakeLock' in navigator ? '' : '<div class="small text-body-secondary">Tento prehliadač nedovoľuje držať obrazovku zapnutú.</div>'}
           </div></div>
           <div class="card mb-3"><div class="card-body">
             <h2 class="h5"><i class="bi bi-soundwave"></i> VU meter a analyzátor</h2>
@@ -3848,12 +4131,13 @@
   function openNowPlaying() {
     if ($('#now-playing').classList.contains('open')) return;
     $('#now-playing').classList.add('open'); $('#now-playing').setAttribute('aria-hidden', 'false'); document.body.classList.add('np-open');
-    pushOverlay();
+    pushOverlay(); updateWakeLock();
   }
   function closeNowPlaying(fromBack) {
     if (!$('#now-playing').classList.contains('open')) return;
     $('#now-playing').classList.remove('open'); $('#now-playing').setAttribute('aria-hidden', 'true'); document.body.classList.remove('np-open');
     if (fromBack !== true) popOverlay();
+    updateWakeLock();
   }
 
   // ------------------------------------------------------------------ ochrana pred zatvorením aplikácie (tlačidlo Späť, zatvorenie karty)
@@ -3996,6 +4280,11 @@
         case 'plf-new': { const pl = S.playlists.find(p => p.id === +a.dataset.id); if (pl) plNewFolder(pl, ''); break; }
         case 'folder-new-pl': newPlaylist(a.dataset.id || ''); break;
         case 'pl-move': moveItem(a.dataset.key); break;
+        case 'pin-set': setPin(); break;
+        case 'pin-clear': clearPin(); break;
+        case 'off-check': offCheck(); break;
+        case 'off-repair': offRepair(); break;
+        case 'off-auto-pl': toggleAutoPl(+a.dataset.id); break;
         case 'sel-start': SEL.on ? selExit() : selStart(); break;
         case 'pl-rename': {
           const pl = S.playlists.find(p => p.id === +a.dataset.id);
@@ -4107,6 +4396,8 @@
     render();
     updateNowPlaying();
     updateNetBadge();
-    if (navigator.onLine && OFF.pending()) OFF.flush();
+    if (isOn() && OFF.pending()) OFF.flush();
+    restoreUploads();
+    scheduleAutoSync(4000);
   })();
 })();

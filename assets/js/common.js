@@ -4,6 +4,8 @@
   const BASE = window.PLAYER_BASE || '/';
 
   let queueHandler = null;
+  /** Skutočný stav pripojenia nastaví offline modul (P.isOnline); dovtedy platí údaj prehliadača. */
+  const isOnline = () => (window.Player && window.Player.isOnline ? window.Player.isOnline() : navigator.onLine);
   /** Bez internetu môže offline modul niektoré akcie odložiť na neskôr (vráti náhradnú odpoveď). */
   function setQueueHandler(fn) { queueHandler = fn; }
   async function api(action, data, opts = {}) {
@@ -16,7 +18,7 @@
         init.headers['Content-Type'] = 'application/json';
         init.body = JSON.stringify(data);
       }
-      if (queueHandler && !opts.noQueue && !navigator.onLine) {
+      if (queueHandler && !opts.noQueue && !isOnline()) {
         const q = queueHandler(action, data, null);
         if (q) return q;
       }
@@ -26,8 +28,9 @@
     try {
       res = await fetch(BASE + 'api.php?action=' + encodeURIComponent(action) + qs, init);
     } catch (e) {
-      const err = new Error(navigator.onLine ? 'Server je nedostupný.' : 'Bez internetu – táto akcia nie je dostupná offline.');
+      const err = new Error(isOnline() ? 'Server je nedostupný.' : 'Bez internetu – táto akcia nie je dostupná offline.');
       err.network = true;
+      if (window.Player && window.Player.netFail) window.Player.netFail();
       if (data !== undefined && queueHandler && !opts.noQueue) { const q = queueHandler(action, data, err); if (q) return q; }
       throw err;
     }

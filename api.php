@@ -127,6 +127,12 @@ try {
     }
 
     // ---------- Odtiaľto len pre prihlásených ----------
+    if ($action === 'ping') {
+        // test skutočného pripojenia (klient overuje, či je server dostupný)
+        session_write_close();
+        header('Cache-Control: no-store');
+        json_out(['pong' => 1]);
+    }
     $user = current_user();
     if (!$user) {
         json_out(['error' => 'Nie ste prihlásený.'], 401);
