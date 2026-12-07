@@ -5442,6 +5442,20 @@
   // ------------------------------------------------------------------ štart
   const topbar = $('.topbar');
   const setTopbarH = () => document.documentElement.style.setProperty('--pl-topbar-h', topbar.offsetHeight + 'px');
+  // poznámky vpravo začínajú pod hornými pásmi (vizualizácia, ekvalizér), ktoré idú cez celú šírku
+  let noteTopRaf = 0;
+  const updNoteTop = () => {
+    noteTopRaf = 0;
+    const tb = topbar.getBoundingClientRect().bottom; let b = tb;
+    ['now-dock', 'eq-dock'].forEach(id => { const el = document.getElementById(id); if (el && !el.hidden && el.offsetParent) b = Math.max(b, el.getBoundingClientRect().bottom); });
+    document.documentElement.style.setProperty('--pl-note-top', Math.round(b + (b > tb + 1 ? 14 : 18)) + 'px');
+  };
+  const qNoteTop = () => { if (!noteTopRaf) noteTopRaf = requestAnimationFrame(updNoteTop); };
+  window.addEventListener('scroll', qNoteTop, { passive: true });
+  window.addEventListener('resize', qNoteTop);
+  window.addEventListener('hashchange', () => setTimeout(qNoteTop, 50));
+  if (window.ResizeObserver) { const ro = new ResizeObserver(qNoteTop); ['now-dock', 'eq-dock', 'view'].forEach(id => { const el = document.getElementById(id); if (el) ro.observe(el); }); }
+  setTimeout(qNoteTop, 300);
   if (window.ResizeObserver) new ResizeObserver(setTopbarH).observe(topbar); else setTopbarH();
 
   (async function init() {
