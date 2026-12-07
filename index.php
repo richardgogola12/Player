@@ -66,6 +66,7 @@ page_head('Prehrávač', 'app-page');
         <i class="bi bi-search"></i>
         <input type="search" id="search" class="form-control" placeholder="Hľadať skladby, interpretov, albumy…" autocomplete="off" aria-label="Hľadať">
       </div>
+      <button class="btn btn-icon" data-action="equalizer" title="Ekvalizér (E)" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical fs-5"></i></button>
       <button class="btn btn-icon d-none d-md-inline-flex" data-action="cmdk" title="Rýchle príkazy (Ctrl+K)" aria-label="Rýchle príkazy"><i class="bi bi-command fs-5"></i></button>
       <a href="#offline" class="net-badge" id="net-badge" hidden title="Offline režim"><i class="bi bi-wifi-off"></i><span class="d-none d-sm-inline"> Offline</span><span class="nb-pending" id="nb-pending"></span></a>
       <?php theme_switch('d-none d-sm-inline-flex'); ?>
@@ -98,6 +99,18 @@ page_head('Prehrávač', 'app-page');
           <button class="btn btn-icon btn-sm" data-action="dock-hide" title="Skryť vizualizáciu (zapnete v Nastaveniach)"><i class="bi bi-x-lg"></i></button>
         </div>
       </div>
+    </section>
+    <section class="eq-dock" id="eq-dock" aria-label="Ekvalizér">
+      <div class="eqd-head">
+        <i class="bi bi-sliders2-vertical"></i><b class="eqd-title">Ekvalizér</b>
+        <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" id="eqd-on" aria-label="Zapnúť ekvalizér"></div>
+        <div class="eqd-preset"><select class="form-select form-select-sm" id="eqd-preset" aria-label="Predvoľba ekvalizéra"></select></div>
+        <span class="flex-grow-1"></span>
+        <button class="btn btn-icon btn-sm" data-action="equalizer" title="Podrobné nastavenie ekvalizéra" aria-label="Podrobné nastavenie"><i class="bi bi-arrows-angle-expand"></i></button>
+        <button class="btn btn-icon btn-sm" data-action="eqd-collapse" title="Zbaliť / rozbaliť" aria-label="Zbaliť / rozbaliť"><i class="bi bi-chevron-up"></i></button>
+        <button class="btn btn-icon btn-sm" data-action="eq-pin" title="Odopnúť ekvalizér" aria-label="Odopnúť"><i class="bi bi-pin-angle-fill"></i></button>
+      </div>
+      <div class="eqd-body"><canvas class="eqd-curve" id="eqd-curve" data-action="equalizer" title="Kliknite pre podrobné nastavenie"></canvas><div class="eq-sliders eqd-sliders" id="eqd-sliders"></div></div>
     </section>
     <section class="dock-note" id="dock-note" hidden aria-label="Poznámky">
       <div class="dock-note-head">
@@ -144,6 +157,7 @@ page_head('Prehrávač', 'app-page');
   <div class="pb-right d-none d-md-flex">
     <canvas class="pb-vu vis-vu" data-vis="vu" data-orient="v" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
     <button class="btn btn-icon d-none" data-action="cast" id="btn-cast" title="Prehrať na inom zariadení"><i class="bi bi-cast"></i></button>
+    <button class="btn btn-icon" data-action="equalizer" title="Ekvalizér (E)" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical"></i></button>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -189,6 +203,7 @@ page_head('Prehrávač', 'app-page');
         <div class="np-artist text-truncate" id="np-artist"></div>
       </div>
       <button class="btn btn-icon fs-4" data-action="np-note-toggle" id="np-note-btn" title="Poznámky / obal" hidden><i class="bi bi-journal-richtext"></i></button>
+      <button class="btn btn-icon fs-4" data-action="equalizer" title="Ekvalizér" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical"></i></button>
       <button class="btn btn-icon fs-4" data-action="fav-current" id="np-fav" aria-label="Obľúbené"><i class="bi bi-heart"></i></button>
     </div>
     <div class="np-seek">
@@ -272,6 +287,7 @@ page_head('Prehrávač', 'app-page');
       <div class="modal-header gap-2">
         <h5 class="modal-title"><i class="bi bi-sliders"></i> Ekvalizér</h5>
         <div class="form-check form-switch mb-0 ms-auto"><input class="form-check-input" type="checkbox" id="eq-on"><label class="form-check-label" for="eq-on">Zapnutý</label></div>
+        <button type="button" class="btn btn-sm btn-pill btn-outline-secondary" data-action="eq-pin" id="eq-pin-btn"><i class="bi bi-pin-angle"></i><span class="d-none d-sm-inline"> Pripnúť</span></button>
         <button type="button" class="btn-close ms-2" data-bs-dismiss="modal" aria-label="Zavrieť"></button>
       </div>
       <div class="modal-body">

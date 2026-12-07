@@ -1,11 +1,12 @@
 /* Service worker – PWA: celá aplikácia funguje aj bez internetu (shell, dáta knižnice, uložené skladby). */
-const VERSION = 'player-v1.21.0';
+const VERSION = 'player-v1.22.0';
 const MUSIC = 'player-music';   // skladby uložené na offline počúvanie (nemaže sa pri aktualizácii)
 const DATA = 'player-data';     // posledná známa knižnica, poznámky, stránka prehrávača
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
 const STATIC = [
   'assets/css/app.css',
   'assets/js/common.js',
+  'assets/js/combo.js',
   'assets/js/app.js',
   'assets/js/auth.js',
   'assets/js/visual.js',

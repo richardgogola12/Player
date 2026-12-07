@@ -83,6 +83,7 @@ function page_foot(array $scripts = []): void
     ?>
 <script src="<?= e(asset('assets/vendor/bootstrap/bootstrap.bundle.min.js')) ?>"></script>
 <script src="<?= e(asset('assets/js/common.js')) ?>"></script>
+<script src="<?= e(asset('assets/js/combo.js')) ?>"></script>
 <?php foreach ($scripts as $s): ?>
 <script src="<?= e(asset($s)) ?>"></script>
 <?php endforeach; ?>

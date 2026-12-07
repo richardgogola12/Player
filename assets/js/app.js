@@ -50,7 +50,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     tapWindow: 1500,
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
@@ -110,6 +110,9 @@
     root.classList.toggle('an-list-off', !p.an.list);
     root.setAttribute('data-dock', p.an.listSize);
     root.classList.toggle('dock-pinned', !!(p.an.pin && p.an.list));
+    root.classList.toggle('eq-pinned', !!p.eqPin);
+    root.classList.toggle('eqd-closed', !p.eqDockOpen);
+    try { eqDockSync(true); } catch (e) { /* ekvalizér ešte nie je pripravený */ }
     const pin = document.getElementById('dock-pin');
     if (pin) { pin.classList.toggle('active', !!p.an.pin); pin.innerHTML = `<i class="bi ${p.an.pin ? 'bi-pin-angle-fill' : 'bi-pin-angle'}"></i>`; pin.title = p.an.pin ? 'Odopnúť vizualizáciu' : 'Pripnúť – vizualizácia bude vždy viditeľná'; }
     if (S.loaded) renderNote();
@@ -1196,6 +1199,7 @@
     if (Engine && Engine.pre) Engine.pre.gain.setTargetAtTime(EQ.on ? Math.pow(10, eqPreamp() / 20) : 1, now, 0.02);
     try { localStorage.setItem('player.eq2', JSON.stringify({ on: EQ.on, bands: EQ.bands, pre: EQ.pre, auto: EQ.auto, preset: EQ.preset })); } catch (e) { /* ignore */ }
     updateEqBtn();
+    eqDockSync(false);
   }
   function updateEqBtn() { $$('[data-action="equalizer"]').forEach(b => { b.classList.toggle('active', EQ.on); b.title = EQ.on ? `Ekvalizér: ${EQ.preset || 'vlastné'}` : 'Ekvalizér (vypnutý)'; }); }
 
@@ -1224,16 +1228,17 @@
   const gy = (g, h) => h / 2 - g / EQV.range * (h / 2 - 10);
   const yg = (y, h) => (h / 2 - y) / (h / 2 - 10) * EQV.range;
   const fmtHz = (f) => f >= 1000 ? (Math.round(f / 100) / 10).toString().replace('.', ',') + ' kHz' : Math.round(f) + ' Hz';
-  function drawEq() {
-    const cv = $('#eq-curve'); if (!cv || !cv.offsetWidth) return;
+  function drawEq() { drawEqOn($('#eq-curve'), false); }
+  function drawEqOn(cv, mini) {
+    if (!cv || !cv.offsetWidth) return;
     const dpr = window.devicePixelRatio || 1, w = cv.offsetWidth, h = cv.offsetHeight;
     if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
     const css = getComputedStyle(document.documentElement);
     const accent = css.getPropertyValue('--pl-accent').trim() || '#7c5cff', grid = css.getPropertyValue('--bs-border-color').trim() || '#ccc', txt = css.getPropertyValue('--bs-secondary-color').trim() || '#888';
     c.font = '10px system-ui, sans-serif'; c.lineWidth = 1;
-    [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach(f => { const x = fx(f, w); c.strokeStyle = grid; c.globalAlpha = .6; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); c.globalAlpha = 1; c.fillStyle = txt; if (f > 20 && f < 20000) c.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), x + 2, h - 3); });
-    [-12, -6, 0, 6, 12].forEach(g => { const y = gy(g, h); c.strokeStyle = grid; c.globalAlpha = g === 0 ? 1 : .5; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); c.globalAlpha = 1; c.fillStyle = txt; c.fillText((g > 0 ? '+' : '') + g, 3, y - 2); });
+    [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach(f => { const x = fx(f, w); c.strokeStyle = grid; c.globalAlpha = .6; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); c.globalAlpha = 1; c.fillStyle = txt; if (!mini && f > 20 && f < 20000) c.fillText(f >= 1000 ? f / 1000 + 'k' : String(f), x + 2, h - 3); });
+    [-12, -6, 0, 6, 12].forEach(g => { const y = gy(g, h); c.strokeStyle = grid; c.globalAlpha = g === 0 ? 1 : .5; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); c.globalAlpha = 1; c.fillStyle = txt; if (!mini) c.fillText((g > 0 ? '+' : '') + g, 3, y - 2); });
     const r = eqResponse(Math.max(120, Math.round(w / 2)));
     const pre = EQ.on ? eqPreamp() : 0;
     if (r.length) {
@@ -1244,12 +1249,14 @@
     }
     EQ.bands.forEach((b, i) => {
       const x = fx(b.f, w), y = gy(EQ_GAIN_TYPES.includes(b.t) ? b.g : 0, h), on = b.on;
+      if (mini) { c.beginPath(); c.arc(x, y, 3.5, 0, Math.PI * 2); c.fillStyle = on ? accent : grid; c.fill(); return; }
       c.beginPath(); c.arc(x, y, i === EQ.sel ? 9 : 7, 0, Math.PI * 2);
       c.fillStyle = i === EQ.sel ? accent : (on ? css.getPropertyValue('--bs-body-bg') || '#fff' : grid); c.fill();
       c.strokeStyle = on ? accent : txt; c.lineWidth = 2; c.stroke(); c.lineWidth = 1;
       c.fillStyle = i === EQ.sel ? '#fff' : (on ? accent : txt); c.font = 'bold 9px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText(String(i + 1), x, y + .5); c.textAlign = 'start'; c.textBaseline = 'alphabetic'; c.font = '10px system-ui, sans-serif';
     });
+    if (mini) return;
     const pi = $('#eq-pre-info'); if (pi) pi.textContent = EQ.auto ? `automaticky ${pre > -0.05 ? '0' : pre.toFixed(1).replace('.', ',')} dB` : '';
   }
   function eqPresetOptions() {
@@ -1358,6 +1365,47 @@
     window.addEventListener('resize', () => { if (m.classList.contains('show')) drawEq(); });
     updateEqBtn();
   })();
+  /** Pripnutý ekvalizér – panel nad obsahom na každej stránke (ako pripnutá vizualizácia). */
+  let eqdOpts = '';
+  function eqDockSync(full) {
+    const box = document.getElementById('eq-dock'); if (!box) return;
+    const pinned = !!(S.prefs && S.prefs.eqPin);
+    box.hidden = !pinned;
+    const pb = document.getElementById('eq-pin-btn');
+    if (pb) { pb.classList.toggle('active', pinned); pb.innerHTML = `<i class="bi ${pinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'}"></i><span class="d-none d-sm-inline"> ${pinned ? 'Odopnúť' : 'Pripnúť'}</span>`; pb.title = pinned ? 'Odopnúť ekvalizér' : 'Pripnúť ekvalizér nad obsah každej stránky'; }
+    if (!pinned) return;
+    box.classList.toggle('eq-off', !EQ.on);
+    $('#eqd-on').checked = EQ.on;
+    const sel = $('#eqd-preset'), o = eqPresetOptions();
+    if (full || o !== eqdOpts) { sel.innerHTML = o; eqdOpts = o; }
+    const u = eqUser().find(x => x.name === EQ.preset);
+    sel.value = EQ.preset ? (u ? 'u:' + EQ.preset : EQ_PRESETS[EQ.preset] ? 'b:' + EQ.preset : '') : '';
+    const cb = box.querySelector('[data-action="eqd-collapse"] i'); if (cb) cb.className = 'bi ' + (S.prefs.eqDockOpen ? 'bi-chevron-up' : 'bi-chevron-down');
+    if (!S.prefs.eqDockOpen) return;
+    const sl = $('#eqd-sliders');
+    if (sl.children.length !== 10) sl.innerHTML = EQ.bands.map((b, i) => `<div class="eq-band" data-i="${i}"><output></output><input type="range" min="-15" max="15" step="0.5" data-gain="${i}" aria-label="Pásmo ${i + 1}"><span class="eq-f"></span></div>`).join('');
+    EQ.bands.forEach((b, i) => {
+      const el = sl.children[i]; const g = EQ_GAIN_TYPES.includes(b.t);
+      el.classList.toggle('off', !b.on); el.classList.toggle('nogain', !g);
+      const inp = $('input', el); if (document.activeElement !== inp) inp.value = b.g; inp.disabled = !g || !b.on;
+      $('output', el).textContent = g ? (b.g > 0 ? '+' : '') + String(b.g).replace('.', ',') : '—';
+      $('.eq-f', el).textContent = fmtHz(b.f).replace(' Hz', '').replace(' kHz', 'k');
+    });
+    drawEqOn($('#eqd-curve'), true);
+  }
+  (function bindEqDock() {
+    const box = document.getElementById('eq-dock'); if (!box) return;
+    $('#eqd-on').addEventListener('change', (e) => { EQ.on = e.target.checked; ensureEq(); eqSyncUi(false); });
+    $('#eqd-preset').addEventListener('change', (e) => { if (e.target.value) eqLoad(e.target.value); });
+    $('#eqd-sliders').addEventListener('input', (e) => { const i = +e.target.dataset.gain; if (isNaN(i)) return; EQ.bands[i].g = +e.target.value; EQ.sel = i; eqChanged(); });
+    if (window.ResizeObserver) new ResizeObserver(() => { document.documentElement.style.setProperty('--pl-eqd-h', (box.offsetHeight || 0) + 'px'); drawEqOn($('#eqd-curve'), true); }).observe(box);
+  })();
+  function toggleEqPin(force) {
+    const on = typeof force === 'boolean' ? force : !S.prefs.eqPin;
+    setPref('eqPin', on);
+    if (on) { setPref('eqDockOpen', true); P.toast('Ekvalizér je pripnutý – uvidíte ho na každej stránke'); }
+    else P.toast('Ekvalizér je odopnutý');
+  }
   window.PlayerEq = { state: () => JSON.parse(JSON.stringify({ on: EQ.on, preset: EQ.preset, pre: eqPreamp(), bands: EQ.bands })), presets: () => Object.keys(EQ_PRESETS), filters: () => (Engine && Engine.filters || []).map(f => ({ t: f.type, f: Math.round(f.frequency.value), g: Math.round(f.gain.value * 10) / 10, q: Math.round(f.Q.value * 100) / 100 })) };
 
   if (window.PlayerAudio) window.PlayerAudio.configure(() => ({ vu: S.prefs.vu, vuColors: S.prefs.vuColors, an: S.prefs.an }), () => !audio.paused);
@@ -2537,6 +2585,16 @@
       const id = tg.dataset.folderToggle;
       if (FOLD_OPEN.has(id)) FOLD_OPEN.delete(id); else FOLD_OPEN.add(id);
       saveFoldOpen(); renderSidePlaylists(); if (['playlists', 'folder'].includes(route.name)) render();
+      return;
+    }
+    // klik na názov zložky v menu: otvorí ju a zároveň rozbalí (opätovný klik na otvorenú zložku ju zbalí)
+    const fl = e.target.closest('#side-playlists [data-folder-link]');
+    if (fl && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !(SEL && SEL.on)) {
+      e.preventDefault(); e.stopPropagation();
+      const id = fl.dataset.folderLink, here = route.name === 'folder' && route.arg === id;
+      if (here && FOLD_OPEN.has(id)) FOLD_OPEN.delete(id); else FOLD_OPEN.add(id);
+      saveFoldOpen(); renderSidePlaylists();
+      if (!here) location.hash = '#folder/' + encodeURIComponent(id); else if (['playlists', 'folder'].includes(route.name)) render();
       return;
     }
     const tm = e.target.closest('[data-tree-menu]');
@@ -4314,7 +4372,9 @@
           <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-sliders2-vertical"></i> Ekvalizér</h2>
             <p class="small text-body-secondary">10-pásmový parametrický ekvalizér s 28 predvoľbami a vlastnými predvoľbami.</p>
-            <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-action="equalizer"><i class="bi bi-sliders2-vertical"></i> Otvoriť ekvalizér</button>
+            <div class="d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-action="equalizer"><i class="bi bi-sliders2-vertical"></i> Otvoriť ekvalizér</button></div>
+            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-eqpin" data-pref="eqPin"><label class="form-check-label" for="pf-eqpin">Pripnúť ekvalizér nad obsah každej stránky (ako vizualizáciu)</label></div>
+            <div class="small text-body-secondary mt-1">Ekvalizér otvoríte odkiaľkoľvek: tlačidlo <i class="bi bi-sliders2-vertical"></i> hore, v prehrávači, klávesa E alebo Ctrl+K.</div>
           </div></div>
         </div></section>
         <section class="set-sec" data-sec="notes" aria-label="Poznámky a texty"><h2 class="set-sec-title"><i class="bi bi-journal-text"></i> Poznámky a texty</h2><div class="set-grid">
@@ -4432,10 +4492,11 @@
           </div></div>
         </div></section>
         <section class="set-sec" data-sec="keys" aria-label="Klávesové skratky"><h2 class="set-sec-title"><i class="bi bi-keyboard"></i> Klávesové skratky</h2><div class="set-grid">
-          <div class="card set-card"><div class="card-body small">
+          <div class="card set-card set-card-wide"><div class="card-body small">
           <h2 class="h5"><i class="bi bi-keyboard"></i> Klávesové skratky</h2>
-          <div class="shortcuts"><span><kbd>Medzerník</kbd> prehrať/pauza</span><span><kbd>N</kbd> / <kbd>Shift</kbd>+<kbd>→</kbd> ďalšia</span><span><kbd>P</kbd> / <kbd>Shift</kbd>+<kbd>←</kbd> predchádzajúca</span>
-          <span><kbd>←</kbd> <kbd>→</kbd> pretáčanie ±10 s</span><span><kbd>↑</kbd> <kbd>↓</kbd> hlasitosť</span><span><kbd>M</kbd> stlmiť</span><span><kbd>S</kbd> náhodne</span><span><kbd>R</kbd> opakovanie</span><span><kbd>F</kbd> obľúbené</span><span><kbd>/</kbd> hľadať</span></div>
+          <p class="text-body-secondary mb-2">Kliknite na „Pridať“ a stlačte novú klávesovú skratku (aj s Ctrl, Alt alebo Shift). Skratky sa uložia do účtu a platia na všetkých zariadeniach. Pri písaní do políčok fungujú len skratky s Ctrl alebo Alt.</p>
+          <div id="keys-editor"></div>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill mt-3" data-action="keys-reset-all"><i class="bi bi-arrow-counterclockwise"></i> Všetky skratky na predvolené</button>
         </div></div>
         </div></section>
           <div class="set-none text-body-secondary small" hidden>Nič sa nenašlo.</div>
@@ -4445,6 +4506,8 @@
     bindPrefs(view);
     setupSettingsNav(view);
     loadProfiles(view);
+    renderKeysEditor($('#keys-editor', view));
+    $('[data-action="keys-reset-all"]', view).addEventListener('click', async (e) => { e.stopPropagation(); if (!await confirmDlg('Obnoviť predvolené skratky?', 'Všetky vlastné klávesové skratky sa zrušia.', 'Obnoviť')) return; setPref('keys', {}); renderKeysEditor($('#keys-editor', view)); P.toast('Skratky sú predvolené'); });
     $('#pw-form', view).addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -4879,6 +4942,9 @@
         ['bi-shuffle', S.shuffle ? 'Vypnúť náhodné poradie' : 'Zapnúť náhodné poradie', () => setShuffle(!S.shuffle), 'shuffle'],
         ['bi-arrows-fullscreen', 'Otvoriť prehrávač na celú obrazovku', () => openNowPlaying(), 'now playing'],
         ['bi-circle-half', 'Prepnúť tému (svetlá / tmavá)', () => P.toggleTheme(), 'theme dark light'],
+        ['bi-sliders2-vertical', 'Ekvalizér', () => openEq(), 'equalizer eq'],
+        ['bi-pin-angle', S.prefs.eqPin ? 'Odopnúť ekvalizér' : 'Pripnúť ekvalizér na každú stránku', () => toggleEqPin(), 'equalizer eq pin'],
+        ['bi-keyboard', 'Upraviť klávesové skratky', () => { try { localStorage.setItem('player.setTab', 'keys'); } catch (e) { /* ignore */ } location.hash = '#settings'; if (route.name === 'settings') render(); }, 'shortcuts klavesy'],
         ['bi-ui-checks', 'Skontrolovať pripravenosť na offline', () => { location.hash = '#offline'; }, 'offline check']
       ];
       if (cur && !OFF.has(cur.id)) acts.push(['bi-cloud-arrow-down', 'Uložiť hranú skladbu offline', () => OFF.save([cur]), 'offline save']);
@@ -4953,12 +5019,6 @@
       setTimeout(() => inp.focus(), 20);
     }
     function close() { if (!box || box.hidden) return; box.hidden = true; document.body.classList.remove('cmdk-open'); }
-    document.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
-        if (document.querySelector('.modal.show')) return;
-        e.preventDefault(); if (box && !box.hidden) close(); else open();
-      }
-    });
     return { open, close, isOpen: () => !!(box && !box.hidden) };
   })();
 
@@ -5156,6 +5216,8 @@
         case 'speed': cycleSpeed(); break;
         case 'sleep-timer': sleepTimer(); break;
         case 'equalizer': openEq(); break;
+        case 'eq-pin': toggleEqPin(); break;
+        case 'eqd-collapse': setPref('eqDockOpen', !S.prefs.eqDockOpen); break;
         case 'np-add-playlist': if (current()) pickPlaylist([current().id]); break;
         case 'np-edit': if (current()) editTrack(current()); break;
         case 'np-notes': if (current()) openNotes(current()); break;
@@ -5257,27 +5319,120 @@
     np.addEventListener('touchend', (e) => { if (y0 !== null && e.changedTouches[0].clientY - y0 > 120) closeNowPlaying(); y0 = null; }, { passive: true });
   })();
 
+  // ------------------------------------------------------------------ klávesové skratky (dajú sa zmeniť v Nastaveniach)
+  const seekBy = (d) => guard('seek', () => { audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d)); });
+  const KEY_ACTIONS = [
+    ['play', 'Prehrať / pauza', ['Space', 'K'], () => toggle()],
+    ['next', 'Ďalšia skladba', ['N', 'Shift+ArrowRight'], () => next()],
+    ['prev', 'Predchádzajúca skladba', ['P', 'Shift+ArrowLeft'], () => prev()],
+    ['fwd', 'Pretočiť o 10 s dopredu', ['ArrowRight'], () => seekBy(10)],
+    ['back', 'Pretočiť o 10 s dozadu', ['ArrowLeft'], () => seekBy(-10)],
+    ['volUp', 'Zosilniť', ['ArrowUp'], () => { audio.muted = false; audio.volume = Math.min(1, audio.volume + 0.05); saveState(); }],
+    ['volDown', 'Stíšiť', ['ArrowDown'], () => { audio.volume = Math.max(0, audio.volume - 0.05); saveState(); }],
+    ['mute', 'Stlmiť / zrušiť stlmenie', ['M'], () => { audio.muted = !audio.muted; }],
+    ['shuffle', 'Náhodné poradie', ['S'], () => setShuffle(!S.shuffle)],
+    ['repeat', 'Opakovanie', ['R'], () => cycleRepeat()],
+    ['fav', 'Pridať / odobrať z obľúbených', ['F'], () => toggleFav(current())],
+    ['search', 'Hľadať', ['/'], () => $('#search').focus()],
+    ['eq', 'Ekvalizér', ['E'], () => openEq()],
+    ['eqPin', 'Pripnúť / odopnúť ekvalizér', ['Shift+E'], () => toggleEqPin()],
+    ['np', 'Prehrávač na celú obrazovku', ['O'], () => { if (document.body.classList.contains('np-open') || $('#now-playing').classList.contains('open')) closeNowPlaying(); else openNowPlaying(); }],
+    ['queue', 'Fronta', ['Q'], () => { location.hash = '#queue'; }],
+    ['vis', 'Vizualizácia', ['V'], () => { location.hash = '#visualizer'; }],
+    ['notes', 'Poznámky hranej skladby', ['Shift+N'], () => { const t = current(); if (t && t.id > 0) openNotes(t); }],
+    ['sleep', 'Časovač vypnutia', ['T'], () => sleepTimer()],
+    ['lock', 'Zamknúť / odomknúť prehrávač', ['L'], () => { if (PROT().on) unlockPlayer(); else { S.prefs.protect = Object.assign({}, PROT(), { on: true }); savePrefs(); applyPrefs(); P.toast('🔒 Zamknuté'); } }],
+    ['theme', 'Prepnúť tému', ['Shift+T'], () => P.toggleTheme()],
+    ['cmdk', 'Rýchle príkazy', ['Ctrl+K'], () => { if (CMDK.isOpen()) CMDK.close(); else CMDK.open(); }],
+    ['settings', 'Nastavenia', [','], () => { location.hash = '#settings'; }],
+  ];
+  const KEY_DEF = Object.fromEntries(KEY_ACTIONS.map(a => [a[0], a]));
+  /** Kombinácia z udalosti, napr. „Ctrl+Shift+K“. Pri interpunkcii sa Shift/AltGr ignoruje (bez nich sa znak nedá napísať). */
+  function comboOf(e) {
+    let k = e.key;
+    if (!k || ['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Unidentified', 'Process'].includes(k)) return '';
+    if (k === ' ' || k === 'Spacebar') k = 'Space';
+    const alnum = k.length === 1 && /[\p{L}\p{N}]/u.test(k);
+    if (k.length === 1) k = k.toUpperCase();
+    const ctrl = e.ctrlKey || e.metaKey, alt = e.altKey;
+    const altGr = ctrl && alt && k.length === 1 && !alnum;
+    const m = [];
+    if (ctrl && !altGr) m.push('Ctrl');
+    if (alt && !altGr) m.push('Alt');
+    if (e.shiftKey && (alnum || k.length > 1)) m.push('Shift');
+    return m.concat(k).join('+');
+  }
+  const KEY_NAMES = { Space: 'Medzerník', ArrowRight: '→', ArrowLeft: '←', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', Enter: 'Enter', Backspace: '⌫', Delete: 'Del', PageUp: 'PgUp', PageDown: 'PgDn' };
+  const keyLabel = (c) => c.split('+').map(x => `<kbd>${esc(KEY_NAMES[x] || x)}</kbd>`).join('<span class="kplus">+</span>');
+  const keysFor = (id) => { const o = S.prefs.keys && S.prefs.keys[id]; return Array.isArray(o) ? o : KEY_DEF[id][2]; };
+  function keyIndex() { const m = new Map(); KEY_ACTIONS.forEach(a => keysFor(a[0]).forEach(c => { if (!m.has(c)) m.set(c, a[0]); })); return m; }
+  function setKeys(id, list) {
+    const all = Object.assign({}, S.prefs.keys || {});
+    const def = KEY_DEF[id][2];
+    if (list.length === def.length && list.every((c, i) => c === def[i])) delete all[id]; else all[id] = list.slice(0, 6);
+    setPref('keys', all);
+  }
+  let keyCapture = null;
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) {
-      if (e.key === 'Escape' && e.target.id === 'search') { e.target.value = ''; e.target.blur(); render(); }
-      return;
-    }
-    if (document.querySelector('.modal.show')) return;
-    const k = e.key;
-    if (k === ' ' || k === 'k') { e.preventDefault(); toggle(); }
-    else if (k === 'n' || (k === 'ArrowRight' && e.shiftKey)) next();
-    else if (k === 'p' || (k === 'ArrowLeft' && e.shiftKey)) prev();
-    else if (k === 'ArrowRight') guard('seek', () => { audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + 10); });
-    else if (k === 'ArrowLeft') guard('seek', () => { audio.currentTime = Math.max(0, audio.currentTime - 10); });
-    else if (k === 'ArrowUp') { e.preventDefault(); audio.muted = false; audio.volume = Math.min(1, audio.volume + 0.05); saveState(); }
-    else if (k === 'ArrowDown') { e.preventDefault(); audio.volume = Math.max(0, audio.volume - 0.05); saveState(); }
-    else if (k === 'm') audio.muted = !audio.muted;
-    else if (k === 's') setShuffle(!S.shuffle);
-    else if (k === 'r') cycleRepeat();
-    else if (k === 'f') toggleFav(current());
-    else if (k === '/') { e.preventDefault(); $('#search').focus(); }
-    else if (k === 'Escape') { closeNowPlaying(); closeCtx(); }
+    if (keyCapture) return;
+    if (window.PlayerCombo && window.PlayerCombo.isOpen()) return;
+    const typing = e.target.matches && e.target.matches('input, textarea, select, [contenteditable], [contenteditable] *, .cbx');
+    if (e.key === 'Escape' && !typing && !document.querySelector('.modal.show')) { closeNowPlaying(); closeCtx(); return; }
+    if (e.key === 'Escape' && e.target.id === 'search') { e.target.value = ''; e.target.blur(); render(); return; }
+    const c = comboOf(e); if (!c) return;
+    const id = keyIndex().get(c); if (!id) return;
+    const mod = /^(Ctrl|Alt)\+/.test(c);
+    if (typing && !mod) return;
+    if (document.querySelector('.modal.show') && !(id === 'cmdk' && !document.querySelector('.modal.show:not(#modal-cmdk)'))) return;
+    if (id === 'settings' && document.documentElement.classList.contains('kiosk')) return;
+    e.preventDefault();
+    try { KEY_DEF[id][3](); } catch (err) { console.warn(err); }
   });
+  /** Editor skratiek v Nastaveniach. */
+  function renderKeysEditor(box) {
+    if (!box) return;
+    const idx = keyIndex();
+    box.innerHTML = `<div class="keys-list">${KEY_ACTIONS.map(([id, label]) => {
+      const list = keysFor(id), custom = !!(S.prefs.keys && Array.isArray(S.prefs.keys[id]));
+      return `<div class="key-row${custom ? ' custom' : ''}" data-key-id="${id}"><div class="key-label">${esc(label)}${custom ? ' <span class="badge text-bg-secondary">upravené</span>' : ''}</div>
+        <div class="key-combos">${list.length ? list.map(c => `<span class="key-chip${idx.get(c) !== id ? ' dup' : ''}">${keyLabel(c)}<button type="button" class="key-x" data-key-del="${esc(c)}" title="Odstrániť skratku" aria-label="Odstrániť skratku">×</button></span>`).join('') : '<span class="text-body-secondary small">bez skratky</span>'}
+          <button type="button" class="btn btn-sm btn-outline-primary btn-pill key-add" data-key-add><i class="bi bi-plus-lg"></i> Pridať</button>
+          ${custom ? '<button type="button" class="btn btn-sm btn-link key-reset" data-key-reset title="Vrátiť predvolené">Predvolené</button>' : ''}</div></div>`;
+    }).join('')}</div>`;
+    box.onclick = async (e) => {
+      const row = e.target.closest('[data-key-id]'); if (!row) return;
+      const id = row.dataset.keyId;
+      const del = e.target.closest('[data-key-del]');
+      if (del) { setKeys(id, keysFor(id).filter(c => c !== del.dataset.keyDel)); renderKeysEditor(box); return; }
+      if (e.target.closest('[data-key-reset]')) { const all = Object.assign({}, S.prefs.keys || {}); delete all[id]; setPref('keys', all); renderKeysEditor(box); return; }
+      const add = e.target.closest('[data-key-add]'); if (!add) return;
+      if (keyCapture) keyCapture.cancel();
+      add.classList.add('capturing'); add.innerHTML = '<i class="bi bi-keyboard"></i> Stlačte klávesy… (Esc zruší)';
+      const combo = await new Promise(res => {
+        const onKey = (ev) => {
+          ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+          if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) { done(''); return; }
+          const c = comboOf(ev); if (c) done(c);
+        };
+        const done = (c) => { window.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', outside, true); keyCapture = null; res(c); };
+        const outside = (ev) => { if (!add.contains(ev.target)) done(''); };
+        window.addEventListener('keydown', onKey, true);
+        setTimeout(() => document.addEventListener('mousedown', outside, true), 0);
+        keyCapture = { cancel: () => done('') };
+      });
+      if (!combo) { renderKeysEditor(box); return; }
+      if (['Ctrl+W', 'Ctrl+T', 'Ctrl+N', 'Ctrl+Q', 'Ctrl+Tab', 'Alt+F4', 'Ctrl+R', 'F5', 'Ctrl+L', 'Tab'].includes(combo)) { P.toast(`Skratku ${combo} si necháva prehliadač – vyberte inú.`, 'warning'); renderKeysEditor(box); return; }
+      const other = keyIndex().get(combo);
+      if (other === id) { renderKeysEditor(box); return; }
+      if (other) {
+        if (!await confirmDlg('Skratka sa už používa', `„${combo}“ teraz patrí akcii „${KEY_DEF[other][1]}“. Presunúť ju na „${KEY_DEF[id][1]}“?`, 'Presunúť')) { renderKeysEditor(box); return; }
+        setKeys(other, keysFor(other).filter(c => c !== combo));
+      }
+      setKeys(id, keysFor(id).concat(combo));
+      P.toast(`${KEY_DEF[id][1]}: ${combo}`, 'success');
+      renderKeysEditor(box);
+    };
+  }
 
   let searchT = null;
   $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(render, 150); });

@@ -560,8 +560,8 @@ body.is-dragging, body.is-dragging * { user-select: none !important; -webkit-use
 .guard-list { display: flex; flex-direction: column; }
 .guard-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--bs-border-color); }
 .guard-row:first-child { border-top: 0; }
-.guard-row select { width: auto; max-width: 52%; flex-shrink: 0; }
-@media (max-width: 575.98px) { .guard-row { flex-direction: column; align-items: stretch; gap: 6px; } .guard-row select { max-width: none; width: 100%; } }
+.guard-row select, .guard-row .cbx { width: auto; max-width: 52%; flex-shrink: 0; }
+@media (max-width: 575.98px) { .guard-row { flex-direction: column; align-items: stretch; gap: 6px; } .guard-row select, .guard-row .cbx { max-width: none; width: 100%; } }
 
 /* ---------------- texty piesní ---------------- */
 .lyr { padding: 4px 0 40%; }
@@ -668,7 +668,7 @@ body.is-dragging, body.is-dragging * { user-select: none !important; -webkit-use
 /* ---------------- zložky playlistov (strom) ---------------- */
 .tree-side .tree-row { display: flex; align-items: center; gap: 6px; }
 .tree-side .tree-row > .bi { flex: none; }
-.tree-toggle { flex: none; width: 18px; display: inline-flex; justify-content: center; color: var(--bs-secondary-color); cursor: pointer; }
+.tree-toggle { flex: none; width: 24px; min-height: 24px; align-items: center; margin-left: -3px; border-radius: 6px; display: inline-flex; justify-content: center; color: var(--bs-secondary-color); cursor: pointer; }
 .tree-toggle .bi { transition: transform .15s; font-size: .75rem; }
 .tree-folder.open > .tree-row .tree-toggle .bi, .tree-folder.open > .tree-row > .tree-toggle .bi { transform: rotate(90deg); }
 .tree-folder:not(.open) > .tree-children { display: none; }
@@ -885,3 +885,78 @@ body.sel-open .main { padding-bottom: calc(var(--pl-player-h) + var(--pl-nav-h) 
   .set-nav-btn.active { border-color: var(--bs-primary); }
 }
 @media (min-width: 992px) { .set-card-wide .guard-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 28px; } }
+.tree-side .tree-toggle[data-folder-toggle]:hover { background: var(--bs-tertiary-bg); }
+
+/* ---------- Vyhľadávacie rozbaľovacie zoznamy (combo.js, 1.22) */
+select.cbx-native { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: 0 !important; border: 0 !important; opacity: 0 !important; pointer-events: none !important; overflow: hidden; clip: rect(0 0 0 0); }
+button.cbx { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; color: var(--bs-body-color); }
+button.cbx.w-auto { display: inline-block; max-width: 100%; }
+button.cbx .cbx-text { display: block; overflow: hidden; text-overflow: ellipsis; min-height: 1.5em; }
+button.cbx.form-select-sm .cbx-text { min-height: 1.3em; }
+button.cbx:disabled { opacity: .65; cursor: default; }
+button.cbx.cbx-open { border-color: var(--bs-primary); box-shadow: 0 0 0 .2rem rgba(var(--bs-primary-rgb), .18); }
+.cbx-panel { position: fixed; z-index: 2000; display: flex; flex-direction: column; background: var(--bs-body-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.18); overflow: hidden; animation: cbx-in .12s ease-out; }
+.cbx-panel[hidden] { display: none; }
+@keyframes cbx-in { from { opacity: 0; transform: translateY(-4px); } }
+.cbx-panel.up { animation-name: cbx-in-up; }
+@keyframes cbx-in-up { from { opacity: 0; transform: translateY(4px); } }
+.cbx-search { position: relative; padding: 8px; border-bottom: 1px solid var(--bs-border-color); flex: none; }
+.cbx-search i { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); opacity: .55; font-size: .85rem; pointer-events: none; }
+.cbx-search input { width: 100%; padding: 6px 10px 6px 30px; border: 1px solid var(--bs-border-color); border-radius: 8px; background: var(--bs-tertiary-bg); color: inherit; outline: none; font-size: .95rem; }
+.cbx-search input:focus { border-color: var(--bs-primary); }
+.cbx-panel.no-search .cbx-search { display: none; }
+.cbx-list { overflow-y: auto; padding: 4px; overscroll-behavior: contain; outline: none; }
+.cbx-opt { display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 8px; cursor: pointer; line-height: 1.3; }
+.cbx-opt > i { width: 16px; flex: none; color: var(--bs-primary); }
+.cbx-opt.in-group { padding-left: 16px; }
+.cbx-opt.hi { background: var(--bs-tertiary-bg); }
+.cbx-opt.sel { font-weight: 600; color: var(--bs-primary); }
+.cbx-opt.disabled { opacity: .45; cursor: default; }
+.cbx-opt mark { padding: 0; background: rgba(var(--bs-primary-rgb), .22); color: inherit; border-radius: 3px; }
+.cbx-group { padding: 8px 10px 4px; font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color); }
+.cbx-empty { padding: 14px; text-align: center; color: var(--bs-secondary-color); font-size: .9rem; }
+@media (pointer: coarse) { .cbx-opt { padding: 11px 12px; } .cbx-search input { font-size: 16px; } }
+
+/* ---------- Pripnutý ekvalizér (1.22) */
+.eq-dock { display: none; margin: 12px 16px 0; border: 1px solid var(--bs-border-color); border-radius: 14px; background: var(--bs-body-bg); padding: 6px 10px 8px; }
+@media (min-width: 768px) { .eq-dock { margin: 14px 28px 0; } }
+.eq-pinned .eq-dock:not([hidden]) { display: block; position: sticky; top: var(--pl-topbar-h, 63px); z-index: 14; box-shadow: 0 6px 18px rgba(0, 0, 0, .08); }
+.dock-pinned.eq-pinned .eq-dock:not([hidden]) { top: calc(var(--pl-topbar-h, 63px) + var(--pl-dock-h, 0px)); z-index: 13; }
+.dock-pinned.eq-pinned .now-dock { z-index: 15; }
+.eqd-head { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.eqd-head > .bi { color: var(--pl-accent); }
+.eqd-title { font-size: .95rem; }
+.eqd-preset { min-width: 0; flex: 0 1 220px; }
+.eqd-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px; align-items: stretch; margin-top: 4px; }
+.eqd-curve { display: block; width: 100%; height: 104px; border-radius: 10px; background: var(--pl-surface-2, rgba(127,127,127,.08)); cursor: pointer; }
+.eq-dock .eqd-sliders { height: 104px; margin: 0; }
+.eq-dock .eq-band { cursor: default; padding: 0; gap: 2px; }
+.eq-dock .eq-band output { font-size: .65rem; }
+.eq-dock .eq-band input { width: 22px; }
+.eq-dock.eq-off .eqd-body { opacity: .55; }
+.eqd-closed .eq-dock .eqd-body { display: none; }
+@media (max-width: 767.98px) {
+  .eqd-body { grid-template-columns: minmax(0, 1fr); }
+  .eqd-curve { display: none; }
+  .eq-dock .eqd-sliders { height: 92px; gap: 0; }
+  .eq-dock .eq-f { font-size: .58rem; }
+  .eqd-title { display: none; }
+  .eqd-preset { flex: 1 1 auto; }
+}
+.eq-pinned.dock-pinned .note-route .dock-note:not([hidden]) { top: calc(var(--pl-topbar-h, 63px) + var(--pl-dock-h, 0px) + var(--pl-eqd-h, 0px) + 12px); }
+
+/* ---------- Editor klávesových skratiek (1.22) */
+.keys-list { display: flex; flex-direction: column; }
+.key-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--bs-border-color); flex-wrap: wrap; }
+.key-row:first-child { border-top: 0; }
+.key-label { flex: 1 1 200px; font-weight: 500; font-size: .92rem; }
+.key-combos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.key-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 6px; border: 1px solid var(--bs-border-color); border-radius: 8px; background: var(--bs-tertiary-bg); }
+.key-chip.dup { border-color: var(--bs-warning); }
+.key-chip kbd { font-size: .78rem; padding: 1px 5px; }
+.key-chip .kplus { opacity: .5; font-size: .75rem; margin: 0 1px; }
+.key-x { border: 0; background: none; color: var(--bs-secondary-color); font-size: 1rem; line-height: 1; padding: 0 3px; border-radius: 4px; }
+.key-x:hover { color: var(--bs-danger); background: rgba(var(--bs-danger-rgb), .1); }
+.key-add.capturing { border-color: var(--bs-primary); background: rgba(var(--bs-primary-rgb), .12); animation: key-pulse 1s infinite; }
+@keyframes key-pulse { 50% { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .2); } }
+@media (min-width: 1200px) { .keys-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; } .key-row:nth-child(2) { border-top: 0; } }
