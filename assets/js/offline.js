@@ -196,6 +196,26 @@
     saveAuto();
     emit('changed');
   }
+  /**
+   * Uložená kópia, ktorej veľkosť nesedí so skladbou na serveri (súbor bol medzitým orezaný či nahradený),
+   * sa stiahne znova – inak by offline hrala stará verzia.
+   */
+  async function refreshStale(tracks) {
+    if (!hasCaches || !online) return 0;
+    // poistka: tú istú verziu (veľkosť zo servera) sťahujeme znova najviac raz
+    const FK = 'player.off.fresh.' + USER_ID;
+    let fresh = {}; try { fresh = JSON.parse(localStorage.getItem(FK) || '{}') || {}; } catch (e) { fresh = {}; }
+    const stale = tracks.filter(t => t && t.id > 0 && t.size > 0 && saved.has(t.id) && saved.get(t.id) > 0 && saved.get(t.id) !== t.size
+      && fresh[t.id] !== t.size && !job.queue.some(q => q.id === t.id));
+    if (!stale.length) return 0;
+    stale.forEach(t => { fresh[t.id] = t.size; });
+    try { localStorage.setItem(FK, JSON.stringify(fresh)); } catch (e) { /* ignore */ }
+    const c = await caches.open(MUSIC);
+    for (const t of stale) { await c.delete(streamKey(t.id)); saved.delete(t.id); }
+    job.queue.push(...stale); job.total += stale.length;
+    run();
+    return stale.length;
+  }
   async function clearAll() {
     if (!hasCaches) return;
     await caches.delete(MUSIC); saved.clear(); autoSet.clear(); saveAuto(); emit('changed');
@@ -281,6 +301,8 @@
     has: (id) => saved.has(id),
     ids: () => [...saved.keys()],
     pending: () => readBox().length,
+    pendingItems: () => readBox(),
+    refreshStale,
     supported: hasCaches,
     on(fn) { listeners.add(fn); }
   };

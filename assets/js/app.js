@@ -173,7 +173,48 @@
     setTracks(tr.tracks);
     S.customOrder = Array.isArray(tr.order) ? tr.order : [];
     S.playlists = pl.playlists; setItemNotes(pl.item_notes);
+    applyPending();
     S.loaded = true;
+  }
+  /**
+   * Zmeny urobené bez internetu ešte čakajú na odoslanie, no údaje zo servera (z cache) ich nepoznajú –
+   * preto ich po načítaní premietneme, aby sa po obnovení stránky offline nič „nestratilo“.
+   */
+  function applyPending() {
+    let items = [];
+    try { items = (OFF.pendingItems && OFF.pendingItems()) || []; } catch (e) { return; }
+    for (const it of items) {
+      const d = it.data || {}, t = d.id ? T(+d.id) : null;
+      try {
+        switch (it.action) {
+          case 'prefs_save': if (d.prefs) { S.prefs = mergePrefs(PREF_DEFAULTS, d.prefs); applyPrefs(); } break;
+          case 'favorite': if (t) t.fav = !!d.on; break;
+          case 'trim_save':
+            if (!t) break;
+            if (d.clear) { t.trim = null; break; }
+            {
+              const dur = t.duration || 0, s0 = +d.start || 0, e0 = +d.end || 0, fi = +d.fade_in || 0, fo = +d.fade_out || 0;
+              const full = !dur || e0 <= 0 || e0 >= dur - 0.05;
+              t.trim = s0 < 0.01 && full && !fi && !fo ? null : { s: s0, e: full ? null : e0, fi, fo };
+            }
+            break;
+          case 'note_save':
+            if (!t) break;
+            t.note = !!(d.content && (/<img|<hr/i.test(d.content) || d.content.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()));
+            noteCache.set(t.id, t.note ? d.content : '');
+            break;
+          case 'lyrics_save':
+            if (!t) break;
+            t.lyrics = d.lyrics && String(d.lyrics).trim() ? (/\[\d{1,3}:\d/.test(d.lyrics) ? 'sync' : 'text') : null;
+            if (t.lyrics) lyrCache.set(t.id, parseLrc(d.lyrics)); else lyrCache.delete(t.id);
+            break;
+          case 'item_note_save': if (d.kind && d.ref) { const k = d.kind + ':' + d.ref; if (d.content) S.itemNotes.set(k, d.content); else S.itemNotes.delete(k); } break;
+          case 'playlist_set': { const pl = S.playlists.find(p => p.id === +d.id); if (pl && Array.isArray(d.track_ids)) pl.tracks = d.track_ids.map(Number); break; }
+          case 'playlist_add': { const pl = S.playlists.find(p => p.id === +d.id); if (pl && Array.isArray(d.track_ids)) pl.tracks.push(...d.track_ids.map(Number).filter(id => S.byId.has(id))); break; }
+          case 'order_save': if (Array.isArray(d.track_ids)) S.customOrder = d.track_ids.map(Number); break;
+        }
+      } catch (e) { /* jedna chybná položka nezastaví ostatné */ }
+    }
   }
   function setTracks(list) {
     S.tracks = list;
@@ -4091,6 +4132,9 @@
     $('#note-cover').src = coverUrl(t);
     noteEd.innerHTML = ''; noteStatus('Načítavam…');
     bootstrap.Modal.getOrCreateInstance('#modal-notes').show();
+    // poznámka upravená bez internetu ešte čaká na odoslanie – server (cache) by vrátil starú verziu
+    const pend = (OFF.pendingItems ? OFF.pendingItems() : []).filter(x => x.action === 'note_save' && +(x.data || {}).id === t.id).pop();
+    if (pend) { noteEd.innerHTML = pend.data.content || ''; noteStatus('Uložené v zariadení – odošle sa po pripojení'); return; }
     try {
       const { note } = await P.api('note_get', undefined, { query: { id: t.id } });
       noteEd.innerHTML = note.content || '';
@@ -4298,7 +4342,8 @@
     } else if (type === 'synced') {
       updateNetBadge();
       P.toast(`Zmeny urobené offline boli odoslané (${d})`, 'success');
-      try { await Promise.all([reloadTracks(), reloadPlaylists()]); render(); } catch (e) { /* ignore */ }
+      try { await Promise.all([reloadTracks(), reloadPlaylists()]); applyPending(); render(); } catch (e) { /* ignore */ }
+      if (OFF.refreshStale) OFF.refreshStale(S.tracks).catch(() => {});
     }
   });
   window.addEventListener('offline', updateNetBadge);
@@ -4656,7 +4701,7 @@
     return { tree, fid: cur };
   }
   let placeChain = Promise.resolve();
-  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id };
+  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id, snap: () => profileSnapshot(), applyProfile: (d) => profileApply(d), prefs: () => S.prefs, setPref: (k, v) => setPref(k, v), itemNote: (k) => itemNote(k) };
   window.PlayerUpload = { queue: (files, dest) => queueUploads(files, dest), target: (el) => { const t = dropTarget(el); return t && t.dest; } };
   async function placeUploaded(item, tid) {
     const d = item.dest; if (!d) return;
@@ -6162,6 +6207,7 @@
     if (isOn() && OFF.pending()) OFF.flush();
     restoreUploads();
     scheduleAutoSync(4000);
+    setTimeout(() => { if (OFF.refreshStale) OFF.refreshStale(S.tracks).catch(() => {}); }, 6000);
     setTimeout(() => runTour(false), 1200);
   })();
 })();
