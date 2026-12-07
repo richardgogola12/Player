@@ -4331,7 +4331,7 @@
   }
   async function loadProfiles(view) {
     const box = $('#prof-list', view); if (!box) return;
-    let r; try { r = await P.api('profiles'); } catch (e) { box.innerHTML = `<li class="list-group-item small text-body-secondary">${esc(e.message)}</li>`; return; }
+    let r; try { r = await P.api('profiles'); } catch (e) { box.innerHTML = `<li class="list-group-item small text-body-secondary"><i class="bi bi-wifi-off"></i> ${isOn() ? esc(e.message) : 'Profily sú uložené na webe – uložiť a načítať ich môžete, keď budete online. Ostatné nastavenia fungujú aj offline a na server sa pošlú po pripojení.'}</li>`; $('#prof-add', view).disabled = !isOn(); return; }
     if (!box.isConnected) return;
     const fmt = (d) => { try { return new Date(d.replace(' ', 'T')).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return d; } };
     box.innerHTML = r.profiles.length ? r.profiles.map(x => `<li class="list-group-item prof-row" data-prof="${x.id}">
@@ -4662,7 +4662,7 @@
   }
   async function loadKeys(view) {
     const box = $('#wa-list', view); if (!box) return;
-    const { keys } = await P.api('wa_list');
+    let keys; try { ({ keys } = await P.api('wa_list')); } catch (e) { box.innerHTML = `<li class="list-group-item small text-body-secondary">${esc(e.message)}</li>`; return; }
     box.innerHTML = keys.length ? keys.map(k => `<li class="list-group-item d-flex justify-content-between align-items-center">
       <div><i class="bi bi-fingerprint me-1"></i> ${esc(k.name)}<div class="small text-body-secondary">pridané ${esc(k.created_at)}${k.last_used ? ' · naposledy ' + esc(k.last_used) : ''}</div></div>
       <button class="btn btn-sm btn-outline-danger" data-del-key="${k.id}" aria-label="Odstrániť"><i class="bi bi-trash"></i></button></li>`).join('')
