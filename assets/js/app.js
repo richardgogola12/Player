@@ -92,7 +92,7 @@
     keys.slice(0, -1).forEach(k => { o = o[k]; });
     o[keys[keys.length - 1]] = value;
     savePrefs(); applyPrefs();
-    if (path.startsWith('offAuto')) scheduleAutoSync(500);
+    if (path.startsWith('offAuto')) { scheduleAutoSync(500); renderSidePlaylists(); updOffAutoNav(); }
   }
   function applyPrefs() {
     const p = S.prefs, root = document.documentElement;
@@ -274,7 +274,11 @@
     S.countedPlay = false;
     if (autoplay) noteRecent(t.id);
     if (XF.on && !XF.starting) xfadeStop();
+    else if (!XF.starting && Engine && Engine.built && Engine.fadeA) Engine.ramp(Engine.fadeA, 1, 0);
     XF.gapFor = 0;
+    TRIMP.endFor = 0;
+    const tr = trimOf(t);
+    if (tr && !startAt && tr.s > 0) startAt = tr.s;
     const begin = (src) => {
       audio.src = src;
       applyTrackGain(true);
@@ -296,7 +300,7 @@
         P.toast(err.message || 'Súbor sa nepodarilo otvoriť.', 'warning', 6000);
         if (autoplay && err.code === 'missing' && S.prefs.skipUnsupported) setTimeout(() => next(false, true), 800);
       });
-    } else begin(`${BASE}stream.php?id=${t.id}`);
+    } else begin(streamUrl(t));
     updateNowPlaying();
     saveState();
   }
@@ -321,12 +325,12 @@
     if (auto) {
       const act = afterThisAction();
       S.afterThis = '';
-      if (act === 'repeat') { audio.currentTime = 0; audio.play(); updateAfterBtns(); return; }
+      if (act === 'repeat') { audio.currentTime = trimStart(current()); audio.play(); updateAfterBtns(); return; }
       if (act === 'stop') { audio.pause(); audio.currentTime = 0; updateAfterBtns(); P.toast('Zastavené po skladbe (nastavenie „Po tejto skladbe“)'); return; }
       if (END_ACTIONS[act]) { S.autoAdvance = true; afterEnd(true, act); return; }
       S.autoAdvance = true;
     }
-    if (auto && S.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
+    if (auto && S.repeat === 'one') { audio.currentTime = trimStart(current()); audio.play(); return; }
     if (auto && S.sleepEndOfTrack) { S.sleepEndOfTrack = false; updateSleepLabel(); audio.pause(); return; }
     if (S.qi + 1 < S.queue.length) playIndex(S.qi + 1, true);
     else if (S.repeat === 'all') {
@@ -867,6 +871,51 @@
   });
   audio.addEventListener('ended', () => next(true));
 
+  // ------------------------------------------------------------------ orezanie skladby pri prehrávaní (bez úpravy súboru)
+  const TRIMP = { endFor: 0, timer: null };
+  function trimOf(t) { return t && t.id > 0 && t.trim ? t.trim : null; }
+  function trimStart(t) { const tr = trimOf(t); return tr ? tr.s : 0; }
+  function streamUrl(t) { return `${BASE}stream.php?id=${t.id}` + (t.v ? '&v=' + t.v : ''); }
+  /** Zosilnenie na začiatku a stlmenie na konci orezaného úseku (cez Web Audio, ak beží). */
+  function trimEnvelope() {
+    const tr = trimOf(current());
+    if (!tr || !(tr.fi > 0 || tr.fo > 0) || XF.on || !Engine || !Engine.built || !Engine.fadeA) return;
+    const g = Engine.fadeA.gain, now = Engine.ctx.currentTime, c = audio.currentTime, rate = audio.playbackRate || 1;
+    const end = tr.e || audio.duration;
+    let v = 1;
+    if (tr.fi > 0 && c < tr.s + tr.fi) v = Math.max(0, (c - tr.s) / tr.fi);
+    if (tr.fo > 0 && isFinite(end) && c > end - tr.fo) v = Math.min(v, Math.max(0, (end - c) / tr.fo));
+    g.cancelScheduledValues(now); g.setValueAtTime(v, now);
+    if (audio.paused) return;
+    if (tr.fi > 0 && c < tr.s + tr.fi) g.linearRampToValueAtTime(1, now + (tr.s + tr.fi - c) / rate);
+    if (tr.fo > 0 && isFinite(end) && c < end) {
+      const fs = end - tr.fo;
+      if (c < fs) g.setValueAtTime(1, now + (fs - c) / rate);
+      g.linearRampToValueAtTime(0, now + Math.max(0.02, (end - c) / rate));
+    }
+  }
+  ['playing', 'seeked', 'ratechange'].forEach(ev => audio.addEventListener(ev, trimEnvelope));
+  audio.addEventListener('seeked', () => { TRIMP.endFor = 0; clearTimeout(TRIMP.timer); });
+  function trimEnd(t) {
+    if (current() !== t || XF.on) return;
+    if (!willAdvance() && afterThisAction() === 'next' && S.repeat !== 'one' && !S.sleepEndOfTrack) {
+      // koniec fronty – zastaviť na konci orezaného úseku
+      audio.pause(); audio.currentTime = trimStart(t); afterEnd(true); return;
+    }
+    next(true);
+  }
+  audio.addEventListener('timeupdate', () => {
+    const t = current(), tr = trimOf(t);
+    if (!tr || !tr.e || audio.paused || TRIMP.endFor === t.id) return;
+    const left = (tr.e - audio.currentTime) / (audio.playbackRate || 1);
+    if (left > 1.2) return;
+    TRIMP.endFor = t.id; clearTimeout(TRIMP.timer);
+    if (left <= 0.05) { trimEnd(t); return; }
+    TRIMP.timer = setTimeout(() => {
+      if (current() === t && !audio.paused && audio.currentTime >= tr.e - 0.35) trimEnd(t); else TRIMP.endFor = 0;
+    }, Math.max(0, left * 1000 - 30));
+  });
+
   // ------------------------------------------------------------------ prelínanie, bez medzier, vyrovnanie hlasitosti
   const XF = { on: false, starting: false, timer: null, iv: null, gapFor: 0, prefetched: 0 };
   /** Dohraná skladba plynule prejde do ďalšej len vtedy, keď by aj tak automaticky pokračovala ďalšou. */
@@ -911,7 +960,8 @@
   audioB.addEventListener('ended', () => { if (XF.on) xfadeStop(); });
   audio.addEventListener('pause', () => { setTimeout(() => { if (XF.on && audio.paused) xfadeStop(); }, 300); });
   audio.addEventListener('timeupdate', () => {
-    const d = audio.duration, t = current();
+    const t = current(), trm = trimOf(t);
+    const d = trm && trm.e ? Math.min(trm.e, audio.duration || trm.e) : audio.duration;
     if (audio.paused || !t || !isFinite(d) || d <= 0 || CAST.on) return;
     const left = (d - audio.currentTime) / (audio.playbackRate || 1);
     const xf = +S.prefs.xfade || 0;
@@ -919,7 +969,7 @@
     const nid = nextTrackId();
     if (nid > 0 && XF.prefetched !== nid && left < 25 && !OFF.has(nid) && isOn() && (xf > 0 || S.prefs.gapless)) {
       XF.prefetched = nid;
-      fetch(`${BASE}stream.php?id=${nid}`, { credentials: 'same-origin' }).then(r => r.blob()).catch(() => {});
+      fetch(streamUrl(T(nid) || { id: nid }), { credentials: 'same-origin' }).then(r => r.blob()).catch(() => {});
     }
     if (XF.on) return;
     if (xf > 0 && d > xf * 2 + 4 && left <= xf && left > 0.4 && willAdvance()) { xfadeStart(left); return; }
@@ -1056,7 +1106,7 @@
         const t = S.byId.get(id);
         if (!t || t.gain !== null || t.size > 120 * 1048576) { this.done++; this.emit(); continue; }
         try {
-          const buf = await (await fetch(`${BASE}stream.php?id=${id}`, { credentials: 'same-origin' })).arrayBuffer();
+          const buf = await (await fetch(streamUrl(t), { credentials: 'same-origin' })).arrayBuffer();
           const r = await measureLoudness(buf);
           t.gain = r.gain;
           await P.api('track_gain', { id, gain: r.gain, peak: r.peak }).catch(() => {});
@@ -1930,6 +1980,7 @@
       ...(ctxTrack.note ? [['note-view', 'bi-journal-text', 'Zobraziť poznámku']] : []),
       ['notes', 'bi-journal-richtext', ctxTrack.note ? 'Upraviť poznámky' : 'Pridať poznámky'],
       ['lyrics', 'bi-music-note-list', ctxTrack.lyrics ? 'Upraviť text piesne' : 'Pridať text piesne'],
+      ['trim', 'bi-scissors', ctxTrack.trim ? 'Upraviť orezanie' : 'Orezať skladbu'],
       ['offline', OFF.has(ctxTrack.id) ? 'bi-cloud-minus' : 'bi-cloud-arrow-down', OFF.has(ctxTrack.id) ? 'Odstrániť z offline' : 'Uložiť offline'],
       ['edit', 'bi-pencil', 'Upraviť údaje'],
       ['cover', 'bi-image', 'Nájsť obal'],
@@ -1976,6 +2027,7 @@
       case 'notes': openNotes(t); break;
       case 'note-view': openNoteView(t); break;
       case 'lyrics': openLyrics(t); break;
+      case 'trim': openTrim(t); break;
       case 'share': shareDialog('track', t.id, t.title); break;
       case 'offline': if (OFF.has(t.id)) OFF.remove([t.id]); else OFF.save([t]); break;
       case 'download': downloadFile(`${BASE}stream.php?id=${t.id}&download=1`); break;
@@ -2460,6 +2512,30 @@
     if (ids.size) walk(id);
     return list;
   }
+  /** Automatické udržiavanie offline: playlist (p:ID), zložka (obsahuje taký playlist), obľúbené, nedávno hrané. */
+  function offAutoOn(key) {
+    const o = S.prefs.offAuto || {};
+    if (key === 'fav') return !!o.fav;
+    if (key === 'recent') return (+o.recent || 0) > 0;
+    const pls = (o.pls || []).map(Number);
+    if (key.startsWith('p:')) return pls.includes(+key.slice(2));
+    if (key.startsWith('f:')) { const ds = new Set(folderDescendants(key.slice(2))); return S.playlists.some(pl => pls.includes(pl.id) && ds.has(folderOf('p:' + pl.id))); }
+    return false;
+  }
+  function offAutoIco(key) {
+    if (!offAutoOn(key)) return '';
+    const t = key.startsWith('f:') ? 'Obsahuje playlist, ktorý sa automaticky udržiava offline' : key === 'recent' ? `Posledných ${(S.prefs.offAuto || {}).recent} skladieb sa automaticky udržiava offline` : 'Automaticky udržiavané offline';
+    return ` <i class="bi bi-cloud-check-fill off-auto-ico${key.startsWith('f:') ? ' part' : ''}" title="${esc(t)}" aria-label="${esc(t)}"></i>`;
+  }
+  /** Ikonky pri Obľúbených a Nedávno hraných v menu. */
+  function updOffAutoNav() {
+    [['favorites', 'fav'], ['recent', 'recent']].forEach(([nav, key]) => $$(`a.nav-link[data-nav="${nav}"]`).forEach(a => {
+      let i = a.querySelector('.off-auto-ico');
+      const h = offAutoIco(key);
+      if (!h) { if (i) i.remove(); return; }
+      if (!i) { a.insertAdjacentHTML('beforeend', h); } else i.outerHTML = h;
+    }));
+  }
   function folderCount(id) {
     const ds = new Set(folderDescendants(id));
     return S.playlists.filter(pl => ds.has(folderOf('p:' + pl.id))).length + smartLists().filter(sp => ds.has(folderOf('s:' + sp.id))).length;
@@ -2474,22 +2550,22 @@
       const open = FOLD_OPEN.has(f.id), n = folderCount(f.id);
       if (mode === 'side') {
         h += `<div class="tree-folder${open ? ' open' : ''}" data-tree-item="f:${esc(f.id)}"><a class="nav-link text-truncate tree-row" data-folder-link="${esc(f.id)}" href="#folder/${esc(f.id)}" ${pad}>
-          <span class="tree-toggle" data-folder-toggle="${esc(f.id)}" role="button" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></span><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i> ${esc(f.name)}<span class="tree-n">${n}</span></a>
+          <span class="tree-toggle" data-folder-toggle="${esc(f.id)}" role="button" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></span><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i> ${esc(f.name)}${offAutoIco('f:' + f.id)}<span class="tree-n">${n}</span></a>
           <div class="tree-children">${open ? treeHtml(f.id, mode, depth + 1) : ''}</div></div>`;
       } else {
         h += `<div class="tree-folder${open ? ' open' : ''}" data-tree-item="f:${esc(f.id)}"><div class="tree-row tree-row-folder" ${pad}>
           <button type="button" class="tree-toggle btn btn-icon btn-sm" data-folder-toggle="${esc(f.id)}" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></button>
           <span class="tree-ico"><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i></span>
-          <a class="tree-name" href="#folder/${esc(f.id)}"><b>${esc(f.name)}${itemNote('f:' + f.id) ? ' <i class="bi bi-journal-text tree-has-note" title="Má poznámku"></i>' : ''}</b><small class="text-body-secondary">${n} ${plural(n, 'playlist', 'playlisty', 'playlistov')}</small></a>
+          <a class="tree-name" href="#folder/${esc(f.id)}"><b>${esc(f.name)}${itemNote('f:' + f.id) ? ' <i class="bi bi-journal-text tree-has-note" title="Má poznámku"></i>' : ''}${offAutoIco('f:' + f.id)}</b><small class="text-body-secondary">${n} ${plural(n, 'playlist', 'playlisty', 'playlistov')}</small></a>
           <button class="btn btn-icon btn-sm tree-play" data-play-group="folder:${esc(f.id)}" aria-label="Prehrať zložku" title="Prehrať všetko v zložke"><i class="bi bi-play-fill"></i></button>
           <button class="btn btn-icon btn-sm" data-tree-menu="f:${esc(f.id)}" aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button></div>
           <div class="tree-children">${open ? treeHtml(f.id, mode, depth + 1) : ''}</div></div>`;
       }
     });
     const leaf = (key, href, icon, name, sub, img, play, linkAttr) => mode === 'side'
-      ? `<a class="nav-link text-truncate tree-row" ${linkAttr} data-tree-item="${key}" href="${href}" ${pad}><span class="tree-toggle"></span><i class="bi ${icon}"></i> ${esc(name)}<span class="pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span></a>`
+      ? `<a class="nav-link text-truncate tree-row" ${linkAttr} data-tree-item="${key}" href="${href}" ${pad}><span class="tree-toggle"></span><i class="bi ${icon}"></i> ${esc(name)}${offAutoIco(key)}<span class="pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span></a>`
       : `<div class="tree-row tree-row-leaf" data-tree-item="${key}" ${pad}><span class="tree-drag pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span>
-          <img class="tree-cover" loading="lazy" src="${esc(img)}" alt=""><a class="tree-name" href="${href}"><b>${icon === 'bi-magic' ? '<i class="bi bi-magic text-primary"></i> ' : ''}${esc(name)}${itemNote(key) ? ' <i class="bi bi-journal-text tree-has-note" title="Má poznámku"></i>' : ''}</b><small class="text-body-secondary">${sub}</small></a>
+          <img class="tree-cover" loading="lazy" src="${esc(img)}" alt=""><a class="tree-name" href="${href}"><b>${icon === 'bi-magic' ? '<i class="bi bi-magic text-primary"></i> ' : ''}${esc(name)}${itemNote(key) ? ' <i class="bi bi-journal-text tree-has-note" title="Má poznámku"></i>' : ''}${offAutoIco(key)}</b><small class="text-body-secondary">${sub}</small></a>
           <button class="btn btn-icon btn-sm tree-play" data-play-group="${play}" aria-label="Prehrať"><i class="bi bi-play-fill"></i></button>
           <button class="btn btn-icon btn-sm" data-tree-menu="${key}" aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button></div>`;
     c.sm.forEach(sp => { const l = mode === 'side' ? [] : smartTracks(sp); h += leaf('s:' + esc(sp.id), '#smart/' + esc(sp.id), 'bi-magic', sp.name, mode === 'side' ? '' : `Inteligentný · ${l.length} ${plural(l.length, 'skladba', 'skladby', 'skladieb')}`, mode === 'side' ? '' : cover(l), 'smart:' + esc(sp.id), `data-smart-link="${esc(sp.id)}"`); });
@@ -2738,13 +2814,13 @@
       ${opts.sortable ? '<span class="tr-drag" data-drag title="Potiahnutím zmeníte poradie" aria-hidden="true"><i class="bi bi-grip-vertical"></i></span>' : ''}
       <div class="tr-num">${opts.numbers ? (opts.numbers === 'track' ? (t.track_no || '–') : i + 1) : ''}<i class="bi bi-play-fill"></i><span class="eq-anim"><span></span><span></span><span></span></span></div>
       <img class="tr-cover" loading="lazy" src="${esc(coverUrl(t))}" alt="">
-      <div class="tr-main"><div class="tr-title text-truncate">${esc(t.title)}${unsupported ? ' <span class="badge text-bg-warning" title="Prehliadač tento formát možno neprehrá">' + esc(t.format) + '</span>' : ''}</div>
+      <div class="tr-main"><div class="tr-title text-truncate">${esc(t.title)}${t.trim ? ' <i class="bi bi-scissors tr-trim" title="Orezaná – prehráva sa ' + fmtTime(t.trim.s) + ' – ' + fmtTime(t.trim.e || t.duration) + '"></i>' : ''}${unsupported ? ' <span class="badge text-bg-warning" title="Prehliadač tento formát možno neprehrá">' + esc(t.format) + '</span>' : ''}</div>
         <div class="tr-sub text-truncate">${esc(t.artist || 'Neznámy interpret')}<span class="d-md-none">${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>
       <div class="tr-album d-none d-md-block text-truncate">${esc(t.album)}</div>
       ${OFF.has(t.id) ? '<i class="bi bi-cloud-check-fill tr-off" title="Uložené offline"></i>' : ''}
       ${t.note ? `<button class="btn btn-icon note-btn" data-note-open title="Zobraziť poznámku"><i class="bi bi-journal-text"></i></button>` : ''}
       ${t.id > 0 ? `<button class="btn btn-icon fav-btn${t.fav ? ' on' : ''}" data-fav aria-label="Obľúbené">${favIcon(t)}</button>` : '<span class="tr-local" title="Zo zariadenia"><i class="bi bi-hdd"></i></span>'}
-      <div class="tr-dur">${t.duration ? fmtTime(t.duration) : ''}</div>
+      <div class="tr-dur">${t.duration ? fmtTime(t.trim ? (t.trim.e || t.duration) - t.trim.s : t.duration) : ''}</div>
       ${opts.reorder ? `<div class="tr-move d-flex flex-column"><button class="btn btn-icon btn-xs" data-move="-1" aria-label="Posunúť hore"><i class="bi bi-chevron-up"></i></button><button class="btn btn-icon btn-xs" data-move="1" aria-label="Posunúť dole"><i class="bi bi-chevron-down"></i></button></div>` : ''}
       <button class="btn btn-icon" data-ctx aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button>
     </div>`;
@@ -2791,10 +2867,10 @@
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList.contains('track-row')) e.target.click(); });
   }
 
-  function headerHtml({ title, sub = '', cover = null, actions = '', kicker = '' }) {
+  function headerHtml({ title, sub = '', cover = null, actions = '', kicker = '', off = '' }) {
     return `<div class="view-header${cover ? ' with-cover' : ''}">
       ${cover ? `<img class="vh-cover" src="${esc(cover)}" alt="">` : ''}
-      <div class="vh-text">${kicker ? `<div class="vh-kicker">${esc(kicker)}</div>` : ''}<h1 class="vh-title">${esc(title)}</h1>${sub ? `<div class="vh-sub">${sub}</div>` : ''}
+      <div class="vh-text">${kicker ? `<div class="vh-kicker">${esc(kicker)}</div>` : ''}<h1 class="vh-title">${esc(title)}</h1>${off && offAutoOn(off) ? `<div class="vh-off"><i class="bi bi-cloud-check-fill"></i> Automaticky udržiavané offline</div>` : ''}${sub ? `<div class="vh-sub">${sub}</div>` : ''}
       <div class="vh-actions">${actions}</div></div></div>`;
   }
   const playBtns = (extra = '') => `<button class="btn btn-primary btn-pill" data-action="play-all"><i class="bi bi-play-fill"></i> Prehrať</button>
@@ -2846,6 +2922,7 @@
     box.classList.add('tree', 'tree-side');
     bindTree(box);
     setActiveNav();
+    updOffAutoNav();
   }
 
   /** Kde sa zobrazuje panel poznámok (predošlá / aktuálna / nasledujúca skladba) – podľa Nastavení. */
@@ -2953,7 +3030,7 @@
     favorites(view) {
       const list = sortTracks(S.tracks.filter(t => t.fav), S.sort);
       viewTitle = 'Obľúbené'; currentList = list;
-      view.innerHTML = headerHtml({ title: 'Obľúbené', sub: summary(list), actions: list.length ? playBtns() : '' }) + '<div id="list"></div>';
+      view.innerHTML = headerHtml({ title: 'Obľúbené', off: 'fav', sub: summary(list), actions: list.length ? playBtns() : '' }) + '<div id="list"></div>';
       trackList($('#list', view), list, { context: 'Obľúbené', empty: '<div class="empty"><i class="bi bi-heart"></i><p>Označte skladby srdiečkom a nájdete ich tu.</p></div>' });
     },
     async recent(view) {
@@ -2965,7 +3042,7 @@
       history.forEach(h => { const id = +h.track_id; if (!seen.has(id) && T(id)) { seen.add(id); list.push(T(id)); } });
       const top = S.tracks.filter(t => t.plays > 0).sort((a, b) => b.plays - a.plays).slice(0, 10);
       currentList = list;
-      view.innerHTML = headerHtml({ title: 'Nedávno hrané', sub: summary(list), actions: list.length ? playBtns(`<button class="btn btn-outline-danger btn-pill ms-auto" data-action="clear-history"><i class="bi bi-trash"></i> Vymazať históriu</button>`) : '' })
+      view.innerHTML = headerHtml({ title: 'Nedávno hrané', off: 'recent', sub: summary(list), actions: list.length ? playBtns(`<button class="btn btn-outline-danger btn-pill ms-auto" data-action="clear-history"><i class="bi bi-trash"></i> Vymazať históriu</button>`) : '' })
         + (top.length ? '<h2 class="section-title">Najhranejšie</h2><div id="top"></div>' : '') + '<h2 class="section-title">História</h2><div id="list"></div>';
       if (top.length) trackList($('#top', view), top, { context: 'Najhranejšie', numbers: true });
       trackList($('#list', view), list, { context: 'Nedávno hrané', empty: '<div class="empty"><i class="bi bi-clock-history"></i><p>Zatiaľ ste nič nepočúvali.</p></div>' });
@@ -3026,7 +3103,7 @@
       const first = list.find(t => t.cover) || list[0];
       const plf = folderOf('p:' + pl.id);
       const plCrumbs = plf ? `<nav class="crumbs" aria-label="Cesta"><a class="crumb" href="#playlists"><i class="bi bi-collection-play"></i> Playlisty</a>${folderPath(plf).map(x => `<i class="bi bi-chevron-right crumb-sep"></i><a class="crumb" href="#folder/${esc(x.id)}"><i class="bi bi-folder2"></i> ${esc(x.name)}</a>`).join('')}</nav><div class="mt-1">` : '';
-      view.innerHTML = headerHtml({ kicker: 'Playlist', title: pl.name, sub: plCrumbs + summary(list) + (plf ? '</div>' : ''), cover: first ? coverUrl(first) : DEFAULT_COVER,
+      view.innerHTML = headerHtml({ kicker: 'Playlist', title: pl.name, off: 'p:' + pl.id, sub: plCrumbs + summary(list) + (plf ? '</div>' : ''), cover: first ? coverUrl(first) : DEFAULT_COVER,
         actions: (list.length ? playBtns() : '') + `<button class="btn btn-outline-secondary btn-pill" data-action="plf-new" data-id="${pl.id}" title="Nová zložka na skladby v tomto playliste"><i class="bi bi-folder-plus"></i><span class="d-none d-sm-inline"> Zložka</span></button>
           ${list.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
           ${itemNoteBtn('p:' + pl.id)}
@@ -3120,7 +3197,7 @@
         ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#stats', 'bi-graph-up', 'Štatistiky'], ['#queue', 'bi-list-ol', 'Fronta'], ['#settings', 'bi-gear', 'Nastavenia']];
       if (USER.is_admin) links.push([BASE + 'admin.php', 'bi-shield-lock', 'Administrácia']);
       view.innerHTML = headerHtml({ title: 'Viac' }) + '<div class="list-group list-group-flush more-list">' +
-        links.map(([h, i, l]) => `<a class="list-group-item list-group-item-action" href="${h}"><i class="bi ${i}"></i> ${l}</a>`).join('')
+        links.map(([h, i, l]) => `<a class="list-group-item list-group-item-action" href="${h}"><i class="bi ${i}"></i> ${l}${h === '#favorites' ? offAutoIco('fav') : h === '#recent' ? offAutoIco('recent') : ''}</a>`).join('')
         + '<button type="button" class="list-group-item list-group-item-action" data-action="cmdk"><i class="bi bi-command"></i> Rýchle príkazy a hľadanie</button><button type="button" class="list-group-item list-group-item-action" data-action="tour"><i class="bi bi-signpost-2"></i> Sprievodca aplikáciou</button></div>';
     }
   };
@@ -3447,6 +3524,377 @@
   });
   audio.addEventListener('timeupdate', noteAheadCheck);
 
+  // ------------------------------------------------------------------ editor: orezanie skladby
+  /**
+   * Vlna skladby so značkami začiatku a konca. Uložiť sa dá:
+   *  - nedeštruktívne (súbor ostane, prehrávač len preskočí začiatok a skončí skôr) – funguje všade aj offline,
+   *  - ako skutočný strih: cez ffmpeg na serveri, alebo (bez ffmpeg) v prehliadači – vznikne MP3 a nahrá sa na server.
+   */
+  const TRIM = { t: null, dur: 0, peaksBuf: null, rate: 8000, s: 0, e: 0, fi: 0, fo: 0, cur: 0, v0: 0, v1: 0, drag: null,
+    el: null, ac: null, gain: null, playing: false, raf: 0, playEnd: 0, busy: false, token: 0 };
+  const trimModal = () => bootstrap.Modal.getOrCreateInstance('#modal-trim');
+  const fmtTrim = (x) => { x = Math.max(0, x || 0); const m = Math.floor(x / 60), s = x - m * 60; return m + ':' + s.toFixed(1).padStart(4, '0'); };
+  function parseTrim(v) {
+    v = String(v || '').trim().replace(',', '.'); if (!v) return NaN;
+    const p = v.split(':').map(Number); if (p.some(isNaN)) return NaN;
+    return p.reduce((a, b) => a * 60 + b, 0);
+  }
+  async function openTrim(t) {
+    if (!t || t.id < 0) return;
+    if (!isOn() && !OFF.has(t.id)) { P.toast('Bez internetu sa dá orezať len skladba uložená offline.', 'warning'); return; }
+    const my = ++TRIM.token;
+    trimStop();
+    Object.assign(TRIM, { t, dur: t.duration || 0, peaksBuf: null, cur: 0, drag: null });
+    const tr = t.trim;
+    TRIM.s = tr ? tr.s : 0; TRIM.e = tr && tr.e ? tr.e : TRIM.dur; TRIM.fi = tr ? tr.fi : 0; TRIM.fo = tr ? tr.fo : 0;
+    TRIM.v0 = 0; TRIM.v1 = TRIM.dur || 1;
+    $('#trim-sub').textContent = [t.title, t.artist].filter(Boolean).join(' · ');
+    $('#trim-clear').hidden = !tr;
+    $('#trim-msg').hidden = false;
+    $('#trim-msg').innerHTML = '<div class="spinner-border spinner-border-sm"></div> Načítavam zvukovú stopu…';
+    $('#trim-help').innerHTML = '<b>Uložiť orezanie</b> – súbor ostane celý, prehrávač len preskočí začiatok a skončí skôr (dá sa kedykoľvek zrušiť). '
+      + '<b>Vystrihnúť do súboru</b> – natrvalo skráti súbor ' + (S.ffmpeg ? 'na serveri (ffmpeg).' : 'priamo v prehliadači (výsledok je MP3) a nahrá ho na server.');
+    trimModal().show();
+    trimSync();
+    try {
+      const buf = await (await fetch(streamUrl(t), { credentials: 'same-origin' })).arrayBuffer();
+      if (my !== TRIM.token) return;
+      const audioBuf = await decodeAt(buf, TRIM.rate);
+      if (my !== TRIM.token) return;
+      const n = audioBuf.length, ch = audioBuf.numberOfChannels, mono = new Float32Array(n);
+      for (let c = 0; c < ch; c++) { const d = audioBuf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ch; }
+      TRIM.peaksBuf = mono; TRIM.rate = audioBuf.sampleRate;
+      const realDur = n / audioBuf.sampleRate;
+      if (!TRIM.dur || Math.abs(realDur - TRIM.dur) > 0.5) { if (TRIM.e >= TRIM.dur - 0.05) TRIM.e = realDur; TRIM.dur = realDur; }
+      TRIM.v1 = TRIM.dur;
+      $('#trim-msg').hidden = true;
+    } catch (e) {
+      if (my !== TRIM.token) return;
+      $('#trim-msg').innerHTML = '<i class="bi bi-exclamation-triangle"></i> Vlnu sa nepodarilo načítať – časy môžete zadať ručne.';
+    }
+    trimSync();
+  }
+  /** Dekódovanie v nízkej kvalite stačí na vykreslenie vlny a hľadanie ticha (šetrí pamäť). */
+  async function decodeAt(buf, rate) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    try { if (OAC) return await new OAC(1, 1, rate).decodeAudioData(buf.slice(0)); } catch (e) { /* skúsime bežný kontext */ }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    try { return await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); } finally { ac.close && ac.close(); }
+  }
+  function trimClamp() {
+    const D = TRIM.dur || Math.max(TRIM.e, TRIM.s + 1);
+    TRIM.s = Math.max(0, Math.min(TRIM.s, D - 0.5));
+    TRIM.e = Math.max(TRIM.s + 0.5, Math.min(TRIM.e || D, D));
+    const half = (TRIM.e - TRIM.s) / 2;
+    TRIM.fi = Math.max(0, Math.min(+TRIM.fi || 0, 30, half));
+    TRIM.fo = Math.max(0, Math.min(+TRIM.fo || 0, 30, half));
+    TRIM.cur = Math.max(0, Math.min(TRIM.cur, D));
+  }
+  function trimSync(skipInputs) {
+    trimClamp();
+    if (skipInputs !== 's') $('#trim-s').value = fmtTrim(TRIM.s);
+    if (skipInputs !== 'e') $('#trim-e').value = fmtTrim(TRIM.e);
+    if (skipInputs !== 'f') { $('#trim-fi').value = TRIM.fi; $('#trim-fo').value = TRIM.fo; }
+    $('#trim-len').textContent = fmtTrim(TRIM.e - TRIM.s) + (TRIM.dur ? ` z ${fmtTrim(TRIM.dur)}` : '');
+    $('#trim-cur').textContent = fmtTrim(TRIM.cur);
+    const zoomed = TRIM.dur && (TRIM.v1 - TRIM.v0) < TRIM.dur - 0.01;
+    $('#trim-scroll').hidden = !zoomed;
+    if (zoomed) $('#trim-scroll').value = Math.round(TRIM.v0 / Math.max(0.001, TRIM.dur - (TRIM.v1 - TRIM.v0)) * 1000);
+    $('#trim-view-a').textContent = fmtTime(TRIM.v0); $('#trim-view-b').textContent = fmtTime(TRIM.v1);
+    trimDraw();
+  }
+  const trimX = (tm, w) => (tm - TRIM.v0) / Math.max(0.001, TRIM.v1 - TRIM.v0) * w;
+  function trimDraw() {
+    const cv = $('#trim-cv'), box = $('#trim-wave');
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const cs = getComputedStyle(document.documentElement);
+    const accent = cs.getPropertyValue('--pl-accent').trim() || '#7c5cff';
+    const mid = h / 2;
+    const data = TRIM.peaksBuf;
+    if (data) {
+      const r = TRIM.rate, span = TRIM.v1 - TRIM.v0;
+      for (let x = 0; x < w; x++) {
+        const t0 = TRIM.v0 + span * x / w, t1 = TRIM.v0 + span * (x + 1) / w;
+        let a = Math.floor(t0 * r), b = Math.min(data.length, Math.max(a + 1, Math.floor(t1 * r)));
+        let mx = 0; const step = Math.max(1, Math.floor((b - a) / 200));
+        for (let i = a; i < b; i += step) { const v = Math.abs(data[i]); if (v > mx) mx = v; }
+        const inSel = t1 > TRIM.s && t0 < TRIM.e;
+        let env = 1;
+        if (inSel && TRIM.fi > 0 && t0 < TRIM.s + TRIM.fi) env = Math.max(0, (t0 - TRIM.s) / TRIM.fi);
+        if (inSel && TRIM.fo > 0 && t0 > TRIM.e - TRIM.fo) env = Math.min(env, Math.max(0, (TRIM.e - t0) / TRIM.fo));
+        const hh = Math.max(1, Math.min(1, mx) * (mid - 4));
+        g.fillStyle = inSel ? accent : 'rgba(128,128,128,.45)';
+        g.globalAlpha = inSel ? 0.35 + 0.65 * env : 1;
+        g.fillRect(x, mid - hh, 1, hh * 2);
+      }
+      g.globalAlpha = 1;
+    } else {
+      g.fillStyle = 'rgba(128,128,128,.35)'; g.fillRect(0, mid - 1, w, 2);
+    }
+    // prechody ako čiary obálky
+    g.strokeStyle = accent; g.lineWidth = 1.5; g.beginPath();
+    const xs = trimX(TRIM.s, w), xe = trimX(TRIM.e, w);
+    g.moveTo(xs, h - 2); g.lineTo(trimX(TRIM.s + TRIM.fi, w), 2); g.lineTo(trimX(TRIM.e - TRIM.fo, w), 2); g.lineTo(xe, h - 2); g.stroke();
+    const pos = (el, x) => { el.style.left = x + 'px'; el.hidden = x < -20 || x > w + 20; };
+    pos($('#trim-h-s'), xs); pos($('#trim-h-e'), xe);
+    $('#trim-shade-l').style.width = Math.max(0, Math.min(w, xs)) + 'px';
+    $('#trim-shade-r').style.left = Math.max(0, Math.min(w, xe)) + 'px';
+    pos($('#trim-ph'), trimX(TRIM.cur, w));
+  }
+  function trimTimeAt(clientX) {
+    const r = $('#trim-wave').getBoundingClientRect();
+    return TRIM.v0 + (clientX - r.left) / r.width * (TRIM.v1 - TRIM.v0);
+  }
+  $('#trim-wave').addEventListener('pointerdown', (e) => {
+    if (!TRIM.t) return;
+    const h = e.target.closest('[data-h]');
+    const r = $('#trim-wave').getBoundingClientRect();
+    let which = h ? h.dataset.h : null;
+    if (!which) {
+      // blízko značky (aj na dotyk) = ťahanie značky, inak presun kurzora
+      const xs = trimX(TRIM.s, r.width), xe = trimX(TRIM.e, r.width), x = e.clientX - r.left, tol = e.pointerType === 'touch' ? 22 : 10;
+      if (Math.abs(x - xs) <= tol && Math.abs(x - xs) <= Math.abs(x - xe)) which = 's'; else if (Math.abs(x - xe) <= tol) which = 'e';
+    }
+    TRIM.drag = which || 'cur';
+    $('#trim-wave').setPointerCapture(e.pointerId);
+    trimMove(e);
+    e.preventDefault();
+  });
+  function trimMove(e) {
+    if (!TRIM.drag) return;
+    const tm = Math.max(0, Math.min(TRIM.dur || 1e9, trimTimeAt(e.clientX)));
+    if (TRIM.drag === 's') TRIM.s = Math.min(tm, TRIM.e - 0.5);
+    else if (TRIM.drag === 'e') TRIM.e = Math.max(tm, TRIM.s + 0.5);
+    else { TRIM.cur = tm; if (TRIM.playing) trimPlay(TRIM.cur); }
+    trimSync();
+  }
+  $('#trim-wave').addEventListener('pointermove', trimMove);
+  ['pointerup', 'pointercancel'].forEach(ev => $('#trim-wave').addEventListener(ev, () => { TRIM.drag = null; }));
+  $('#trim-wave').addEventListener('wheel', (e) => {
+    if (!TRIM.dur || !(e.ctrlKey || e.metaKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))) return;
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) trimZoom(e.deltaY < 0 ? 2 : 0.5, trimTimeAt(e.clientX));
+    else trimPan((e.deltaX / $('#trim-wave').clientWidth) * (TRIM.v1 - TRIM.v0));
+  }, { passive: false });
+  function trimZoom(k, at) {
+    const D = TRIM.dur; if (!D) return;
+    if (k === 0) { TRIM.v0 = 0; TRIM.v1 = D; trimSync(); return; }
+    const span = Math.max(2, Math.min(D, (TRIM.v1 - TRIM.v0) / k));
+    const c = at ?? TRIM.cur;
+    TRIM.v0 = Math.max(0, Math.min(D - span, c - span / 2)); TRIM.v1 = TRIM.v0 + span;
+    trimSync();
+  }
+  function trimPan(d) {
+    const span = TRIM.v1 - TRIM.v0;
+    TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.v0 + d)); TRIM.v1 = TRIM.v0 + span; trimSync();
+  }
+  $('#trim-scroll').addEventListener('input', (e) => {
+    const span = TRIM.v1 - TRIM.v0;
+    TRIM.v0 = (TRIM.dur - span) * (+e.target.value / 1000); TRIM.v1 = TRIM.v0 + span; trimSync();
+  });
+  ['s', 'e'].forEach(k => $('#trim-' + k).addEventListener('change', (e) => {
+    const v = parseTrim(e.target.value);
+    if (!isNaN(v)) TRIM[k] = v;
+    trimSync();
+  }));
+  ['fi', 'fo'].forEach(k => $('#trim-' + k).addEventListener('input', (e) => { TRIM[k] = Math.max(0, +e.target.value || 0); trimSync('f'); }));
+  window.addEventListener('resize', () => { if (TRIM.t && $('#modal-trim').classList.contains('show')) trimDraw(); });
+  $('#modal-trim').addEventListener('shown.bs.modal', () => trimDraw());
+  $('#modal-trim').addEventListener('hidden.bs.modal', () => { trimStop(); TRIM.token++; TRIM.peaksBuf = null; TRIM.t = null; });
+
+  // náhľad: vlastný prvok audio + zosilnenie / stlmenie cez Web Audio
+  function trimStop() {
+    TRIM.playing = false; cancelAnimationFrame(TRIM.raf);
+    if (TRIM.el) { TRIM.el.pause(); }
+    const b = $('#modal-trim [data-trim="play"]');
+    if (b) b.innerHTML = '<i class="bi bi-play-fill"></i> <span>Prehrať výber</span>';
+  }
+  function trimPlay(from, to) {
+    const t = TRIM.t; if (!t) return;
+    if (!audio.paused) audio.pause();
+    if (!TRIM.el) {
+      TRIM.el = new Audio(); TRIM.el.preload = 'auto';
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        TRIM.ac = new AC(); TRIM.gain = TRIM.ac.createGain();
+        TRIM.ac.createMediaElementSource(TRIM.el).connect(TRIM.gain); TRIM.gain.connect(TRIM.ac.destination);
+      } catch (e) { TRIM.ac = null; }
+    }
+    const el = TRIM.el, url = streamUrl(t);
+    if (!el.src.endsWith(url.replace(BASE, ''))) el.src = url;
+    TRIM.playEnd = to ?? TRIM.e;
+    const start = () => {
+      el.currentTime = from;
+      if (TRIM.ac) { TRIM.ac.resume(); trimEnv(); }
+      el.play().catch(() => {});
+    };
+    if (el.readyState >= 1) start(); else el.addEventListener('loadedmetadata', start, { once: true });
+    TRIM.playing = true;
+    $('#modal-trim [data-trim="play"]').innerHTML = '<i class="bi bi-pause-fill"></i> <span>Zastaviť</span>';
+    const tick = () => {
+      if (!TRIM.playing) return;
+      TRIM.cur = el.currentTime;
+      if (TRIM.cur >= TRIM.playEnd - 0.02 || el.ended) { TRIM.cur = TRIM.playEnd; trimStop(); trimSync(); return; }
+      if (TRIM.cur > TRIM.v1 || TRIM.cur < TRIM.v0) { const span = TRIM.v1 - TRIM.v0; TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.cur - span * 0.1)); TRIM.v1 = TRIM.v0 + span; trimSync(); }
+      else { $('#trim-cur').textContent = fmtTrim(TRIM.cur); trimDraw(); }
+      TRIM.raf = requestAnimationFrame(tick);
+    };
+    TRIM.raf = requestAnimationFrame(tick);
+  }
+  function trimEnv() {
+    const g = TRIM.gain.gain, now = TRIM.ac.currentTime, c = TRIM.el.currentTime;
+    g.cancelScheduledValues(now);
+    let v = 1;
+    if (TRIM.fi > 0 && c < TRIM.s + TRIM.fi) v = Math.max(0, (c - TRIM.s) / TRIM.fi);
+    if (TRIM.fo > 0 && c > TRIM.e - TRIM.fo) v = Math.min(v, Math.max(0, (TRIM.e - c) / TRIM.fo));
+    g.setValueAtTime(v, now);
+    if (TRIM.fi > 0 && c < TRIM.s + TRIM.fi) g.linearRampToValueAtTime(1, now + TRIM.s + TRIM.fi - c);
+    if (TRIM.fo > 0 && c < TRIM.e) { const fs = TRIM.e - TRIM.fo; if (c < fs) g.setValueAtTime(1, now + fs - c); g.linearRampToValueAtTime(0, now + Math.max(0.02, TRIM.e - c)); }
+  }
+  /** Ticho na začiatku a na konci (pod -45 dB). */
+  function trimSilence() {
+    const d = TRIM.peaksBuf; if (!d) { P.toast('Vlna ešte nie je načítaná.', 'warning'); return; }
+    const r = TRIM.rate, win = Math.round(r * 0.05), thr = Math.pow(10, -45 / 20);
+    const loud = (i) => { let m = 0; for (let k = i; k < Math.min(d.length, i + win); k++) { const v = Math.abs(d[k]); if (v > m) m = v; } return m > thr; };
+    let a = 0; while (a < d.length && !loud(a)) a += win;
+    let b = d.length - win; while (b > a && !loud(b)) b -= win;
+    if (a >= d.length) { P.toast('Skladba je celá tichá.', 'warning'); return; }
+    TRIM.s = Math.max(0, a / r - 0.05); TRIM.e = Math.min(TRIM.dur, (b + win) / r + 0.15);
+    trimSync();
+    P.toast(`Orezané ticho: ${(TRIM.s).toFixed(1)} s na začiatku, ${(TRIM.dur - TRIM.e).toFixed(1)} s na konci`);
+  }
+  function trimApplyTrack(track) {
+    const t = T(track.id);
+    if (t) Object.assign(t, track); else { S.tracks.push(track); S.byId.set(track.id, track); }
+    return t || track;
+  }
+  async function trimSaveSoft(clear) {
+    const t = TRIM.t; if (!t) return;
+    const data = clear ? { id: t.id, clear: 1 } : { id: t.id, start: +TRIM.s.toFixed(3), end: +TRIM.e.toFixed(3), fade_in: TRIM.fi, fade_out: TRIM.fo };
+    const r = await P.api('trim_save', data);
+    if (r.track) trimApplyTrack(r.track);
+    else {
+      // bez internetu – uložíme hneď lokálne, na server sa pošle neskôr
+      const full = TRIM.s < 0.01 && TRIM.e >= TRIM.dur - 0.05 && !TRIM.fi && !TRIM.fo;
+      t.trim = clear || full ? null : { s: TRIM.s, e: TRIM.e >= TRIM.dur - 0.05 ? null : TRIM.e, fi: TRIM.fi, fo: TRIM.fo };
+    }
+    trimModal().hide();
+    render();
+    P.toast(clear ? 'Orezanie zrušené – skladba hrá celá' : (r.queued ? 'Orezanie uložené, na server sa odošle po pripojení' : 'Orezanie uložené'));
+  }
+  function loadLame() {
+    if (window.lamejs) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = BASE + 'assets/vendor/lamejs/lame.min.js';
+      s.onload = () => res(); s.onerror = () => rej(new Error('Kodér MP3 sa nepodarilo načítať.'));
+      document.head.appendChild(s);
+    });
+  }
+  /** Strih v prehliadači: dekódovať, vybrať úsek, prechody, zakódovať do MP3 a nahrať. */
+  async function trimCutBrowser(t, mode, progress) {
+    await loadLame();
+    const buf = await (await fetch(streamUrl(t), { credentials: 'same-origin' })).arrayBuffer();
+    progress(5, 'Dekódujem…');
+    const rate = 44100;
+    const ab = await decodeAtCh(buf, rate);
+    const chs = Math.min(2, ab.numberOfChannels);
+    const a = Math.floor(TRIM.s * rate), b = Math.min(ab.length, Math.ceil(TRIM.e * rate)), n = b - a;
+    const kbps = ['flac', 'wav', 'aiff', 'ape', 'alac'].includes(t.format) ? 320 : Math.min(320, Math.max(128, Math.round((t.size * 8 / 1000) / Math.max(1, t.duration) / 32) * 32 || 192));
+    const enc = new lamejs.Mp3Encoder(chs, rate, kbps);
+    const src = [...Array(chs)].map((_, c) => ab.getChannelData(c));
+    const fiN = TRIM.fi * rate, foN = TRIM.fo * rate;
+    const out = []; const block = 1152 * 20;
+    for (let i = 0; i < n; i += block) {
+      const len = Math.min(block, n - i);
+      const pcm = src.map(d => {
+        const o = new Int16Array(len);
+        for (let k = 0; k < len; k++) {
+          const p = i + k; let g = 1;
+          if (fiN && p < fiN) g = p / fiN;
+          if (foN && p > n - foN) g = Math.min(g, (n - p) / foN);
+          const v = Math.max(-1, Math.min(1, d[a + p] * g));
+          o[k] = v < 0 ? v * 0x8000 : v * 0x7fff;
+        }
+        return o;
+      });
+      const mp3 = chs === 2 ? enc.encodeBuffer(pcm[0], pcm[1]) : enc.encodeBuffer(pcm[0]);
+      if (mp3.length) out.push(mp3);
+      if ((i / block) % 10 === 0) { progress(5 + Math.round(i / n * 80), 'Kódujem MP3…'); await new Promise(r => setTimeout(r, 0)); }
+    }
+    const end = enc.flush(); if (end.length) out.push(end);
+    const blob = new Blob(out, { type: 'audio/mpeg' });
+    progress(88, 'Nahrávam na server…');
+    const fd = new FormData();
+    fd.append('id', t.id); fd.append('mode', mode); fd.append('duration', (n / rate).toFixed(2));
+    fd.append('file', blob, 'trim.mp3');
+    return P.api('trim_upload', fd);
+  }
+  async function decodeAtCh(buf, rate) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    try { if (OAC) return await new OAC(2, 1, rate).decodeAudioData(buf.slice(0)); } catch (e) { /* skúsime bežný kontext */ }
+    const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC();
+    try { return await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); } finally { ac.close && ac.close(); }
+  }
+  async function trimCut(mode) {
+    const t = TRIM.t; if (!t || TRIM.busy) return;
+    if (!isOn()) { P.toast('Strih súboru potrebuje internet. Bez neho použite „Uložiť orezanie“.', 'warning', 5000); return; }
+    const browser = !S.ffmpeg;
+    const ok = await confirmDlg(mode === 'copy' ? 'Uložiť orezanú kópiu?' : 'Natrvalo orezať súbor?',
+      (mode === 'copy' ? `Vznikne nová skladba „${t.title} (orezané)“ s dĺžkou ${fmtTrim(TRIM.e - TRIM.s)}. Pôvodná ostane.`
+        : `Súbor „${t.title}“ sa skráti na ${fmtTrim(TRIM.e - TRIM.s)}. Vystrihnuté časti sa nedajú vrátiť. Playlisty a poznámky ostanú.`)
+      + (browser ? ' Strih prebehne v prehliadači a výsledok bude MP3.' : ''), mode === 'copy' ? 'Uložiť' : 'Orezať', mode !== 'copy');
+    if (!ok) return;
+    trimStop();
+    TRIM.busy = true;
+    const btns = $$('#modal-trim .modal-footer button'); btns.forEach(b => { b.disabled = true; });
+    const msg = $('#trim-msg');
+    const progress = (p, txt) => { msg.hidden = false; msg.innerHTML = `<div class="spinner-border spinner-border-sm"></div> ${esc(txt)} ${p}%`; };
+    try {
+      progress(0, browser ? 'Pripravujem…' : 'Strihám na serveri…');
+      const r = browser ? await trimCutBrowser(t, mode, progress)
+        : await P.api('trim_cut', { id: t.id, mode, start: +TRIM.s.toFixed(3), end: +TRIM.e.toFixed(3), fade_in: TRIM.fi, fade_out: TRIM.fo });
+      const nt = trimApplyTrack(r.track);
+      if (mode !== 'copy') {
+        // stará kópia v offline úložisku už neplatí
+        if (OFF.has(t.id)) { await OFF.remove([t.id]); OFF.save([nt]); }
+        if (S.prefs.rg && t.id > 0) RG.enqueue(t.id);
+        if (current() && current().id === t.id) { const pos = 0, playing = !audio.paused; playIndex(S.qi, playing, pos); }
+      } else if (S.prefs.rg) RG.enqueue(nt.id);
+      trimModal().hide(); render();
+      P.toast(mode === 'copy' ? 'Orezaná skladba pridaná do knižnice' : 'Súbor orezaný', 'success');
+    } catch (e) {
+      msg.hidden = false; msg.innerHTML = `<i class="bi bi-exclamation-triangle"></i> ${esc(e.message || 'Strih sa nepodaril.')}`;
+    } finally {
+      TRIM.busy = false; btns.forEach(b => { b.disabled = false; });
+    }
+  }
+  $('#modal-trim').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-trim]'); if (!b || !TRIM.t) return;
+    switch (b.dataset.trim) {
+      case 'play':
+        if (TRIM.playing) { trimStop(); break; }
+        trimPlay(TRIM.cur >= TRIM.s && TRIM.cur < TRIM.e - 0.2 ? TRIM.cur : TRIM.s); break;
+      case 'play-end': trimPlay(Math.max(TRIM.s, TRIM.e - 4)); break;
+      case 'nudge': TRIM[b.dataset.k] += +b.dataset.d; trimSync(); break;
+      case 'set': TRIM[b.dataset.k] = TRIM.cur; trimSync(); break;
+      case 'zoom-in': trimZoom(2, TRIM.cur); break;
+      case 'zoom-out': trimZoom(0.5, (TRIM.v0 + TRIM.v1) / 2); break;
+      case 'zoom-fit': trimZoom(0); break;
+      case 'silence': trimSilence(); break;
+      case 'reset': TRIM.s = 0; TRIM.e = TRIM.dur; TRIM.fi = TRIM.fo = 0; trimSync(); break;
+      case 'save': try { await trimSaveSoft(false); } catch (err) { P.toast(err.message, 'danger'); } break;
+      case 'clear': try { await trimSaveSoft(true); } catch (err) { P.toast(err.message, 'danger'); } break;
+      case 'cut': trimCut(b.dataset.mode); break;
+    }
+  });
+
   // ------------------------------------------------------------------ texty piesní (.lrc – synchronizované s hudbou)
   const lyrCache = new Map(); // id -> { synced, lines: [{ t, text }], raw }
   const LYR = { lastIdx: -2, userScrollAt: 0 };
@@ -3693,9 +4141,65 @@
       } catch (e) { P.toast(e.message, 'danger'); noteStatus(''); }
     }
   }
+  // farba textu a zvýraznenia v poznámkach (farby čitateľné vo svetlej aj tmavej téme)
+  const NOTE_FC = [['#e5484d', 'Červená'], ['#f76b15', 'Oranžová'], ['#d4a106', 'Žltá'], ['#30a46c', 'Zelená'], ['#12a594', 'Tyrkysová'], ['#0090ff', 'Modrá'], ['#8e4ec6', 'Fialová'], ['#d6409f', 'Ružová'], ['#8b8d98', 'Sivá']];
+  const NOTE_BG = [['rgba(250, 204, 21, 0.35)', 'Žlté'], ['rgba(34, 197, 94, 0.3)', 'Zelené'], ['rgba(59, 130, 246, 0.3)', 'Modré'], ['rgba(236, 72, 153, 0.3)', 'Ružové'], ['rgba(249, 115, 22, 0.32)', 'Oranžové'], ['rgba(148, 163, 184, 0.35)', 'Sivé']];
+  const noteColors = document.createElement('div');
+  noteColors.className = 'note-colors shadow'; noteColors.id = 'note-colors'; noteColors.hidden = true;
+  noteColors.innerHTML = `<div class="nc-label">Farba textu</div><div class="nc-row">${NOTE_FC.map(([c, n]) => `<button type="button" class="nc-sw" data-fc="${c}" title="${n}" style="background:${c}"></button>`).join('')}
+      <label class="nc-sw nc-custom" title="Vlastná farba"><i class="bi bi-eyedropper"></i><input type="color" id="nc-custom" value="#e5484d"></label>
+      <button type="button" class="nc-sw nc-none" data-fc="" title="Predvolená farba"><i class="bi bi-slash-circle"></i></button></div>
+    <div class="nc-label">Zvýraznenie</div><div class="nc-row">${NOTE_BG.map(([c, n]) => `<button type="button" class="nc-sw" data-bg="${c}" title="${n}" style="background:${c}"></button>`).join('')}
+      <button type="button" class="nc-sw nc-none" data-bg="" title="Bez zvýraznenia"><i class="bi bi-slash-circle"></i></button></div>`;
+  $('#note-toolbar').appendChild(noteColors);
+  let ncRange = null;
+  function noteColorsToggle(btn, show) {
+    show = show ?? noteColors.hidden;
+    noteColors.hidden = !show;
+    if (!show) return;
+    const sel = window.getSelection();
+    ncRange = sel.rangeCount && noteEd.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+    const tb = $('#note-toolbar').getBoundingClientRect(), r = btn.getBoundingClientRect();
+    noteColors.style.top = (r.bottom - tb.top + 4) + 'px';
+    noteColors.style.left = Math.max(4, Math.min(tb.width - noteColors.offsetWidth - 4, r.left - tb.left)) + 'px';
+  }
+  /** Odstráni farbu (color / background-color) zo span-ov vo výbere. */
+  function noteClearStyle(range, prop) {
+    const spans = [...noteEd.querySelectorAll('span[style]')].filter(sp => range.intersectsNode(sp));
+    let anc = range.commonAncestorContainer; if (anc.nodeType !== 1) anc = anc.parentElement;
+    for (let el = anc; el && el !== noteEd; el = el.parentElement) if (el.matches('span[style]')) spans.push(el);
+    spans.forEach(sp => { sp.style.removeProperty(prop); if (!sp.getAttribute('style') || !sp.style.length) { sp.replaceWith(...sp.childNodes); } });
+  }
+  function noteApplyColor(kind, value) {
+    noteEd.focus();
+    const sel = window.getSelection();
+    if (ncRange) { sel.removeAllRanges(); sel.addRange(ncRange); }
+    if (!sel.rangeCount || sel.isCollapsed) { P.toast('Najprv označte text, ktorý chcete zafarbiť.', 'warning'); return; }
+    const range = sel.getRangeAt(0);
+    if (!value) noteClearStyle(range, kind === 'fc' ? 'color' : 'background-color');
+    else {
+      try { document.execCommand('styleWithCSS', false, true); } catch (e) { /* ignore */ }
+      document.execCommand(kind === 'fc' ? 'foreColor' : 'hiliteColor', false, value);
+      try { document.execCommand('styleWithCSS', false, false); } catch (e) { /* ignore */ }
+      if (kind === 'fc') { $('#note-color-bar').style.background = value; try { localStorage.setItem('player.noteColor', value); } catch (e) { /* ignore */ } }
+    }
+    const s2 = window.getSelection(); ncRange = s2.rangeCount ? s2.getRangeAt(0).cloneRange() : null;
+    noteEd.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  try { const c = localStorage.getItem('player.noteColor'); if (c) $('#note-color-bar').style.background = c; } catch (e) { /* ignore */ }
+  noteColors.addEventListener('mousedown', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
+  noteColors.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fc], [data-bg]'); if (!b) return;
+    e.stopPropagation();
+    if ('fc' in b.dataset) noteApplyColor('fc', b.dataset.fc); else noteApplyColor('bg', b.dataset.bg);
+    noteColors.hidden = true;
+  });
+  $('#nc-custom').addEventListener('change', (e) => { noteApplyColor('fc', e.target.value); noteColors.hidden = true; });
+  document.addEventListener('pointerdown', (e) => { if (!noteColors.hidden && !e.target.closest('#note-colors, [data-note="color"]')) noteColors.hidden = true; }, true);
   $('#note-toolbar').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   $('#note-toolbar').addEventListener('click', async (e) => {
-    const b = e.target.closest('button'); if (!b) return;
+    const b = e.target.closest('button'); if (!b || b.closest('#note-colors')) return;
+    if (b.dataset.note === 'color') { noteColorsToggle(b); return; }
     noteEd.focus();
     if (b.dataset.cmd === 'hiliteColor') {
       const sel = window.getSelection();
@@ -3835,7 +4339,7 @@
   function toggleAutoPl(id) {
     const o = Object.assign({}, S.prefs.offAuto || {}); const l = (o.pls || []).map(Number);
     o.pls = l.includes(id) ? l.filter(x => x !== id) : l.concat([id]);
-    S.prefs.offAuto = o; savePrefs(); scheduleAutoSync(300);
+    S.prefs.offAuto = o; savePrefs(); scheduleAutoSync(300); renderSidePlaylists();
     P.toast(o.pls.includes(id) ? 'Playlist sa bude automaticky udržiavať offline (aj nové skladby)' : 'Automatické ukladanie playlistu vypnuté – automaticky uložené skladby sa odstránia');
     render();
   }
@@ -4152,7 +4656,7 @@
     return { tree, fid: cur };
   }
   let placeChain = Promise.resolve();
-  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id) };
+  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id };
   window.PlayerUpload = { queue: (files, dest) => queueUploads(files, dest), target: (el) => { const t = dropTarget(el); return t && t.dest; } };
   async function placeUploaded(item, tid) {
     const d = item.dest; if (!d) return;
@@ -4383,7 +4887,7 @@
   }
   // ------------------------------------------------------------------ profily nastavení (uložené v účte na webe)
   const PROFILE_SKIP = ['smart', 'folders', 'inFolder', 'plTree', 'plOrder', 'trackEnd', 'eqUser'];
-  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed'];
+  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed', 'player.noteColor'];
   function profileSnapshot() {
     const prefs = JSON.parse(JSON.stringify(S.prefs));
     PROFILE_SKIP.forEach(k => delete prefs[k]);

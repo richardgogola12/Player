@@ -186,3 +186,11 @@
 
   window.Player = { markTheme, BASE, api, setQueueHandler, b64u, webauthn, toast, setTheme, toggleTheme, installPwa, canInstall: () => !!deferredPrompt };
 })();
+
+// Dialóg otvorený nad iným dialógom (napr. potvrdenie v editore) musí byť navrchu aj so svojím pozadím.
+document.addEventListener('show.bs.modal', (e) => {
+  const open = document.querySelectorAll('.modal.show').length;
+  e.target.style.zIndex = open ? String(1055 + open * 10) : '';
+  if (open) setTimeout(() => { const bd = document.querySelectorAll('.modal-backdrop'); const last = bd[bd.length - 1]; if (last) { last.style.zIndex = String(1050 + open * 10); } }, 0);
+});
+document.addEventListener('hidden.bs.modal', () => { if (document.querySelector('.modal.show')) document.body.classList.add('modal-open'); });

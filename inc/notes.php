@@ -12,13 +12,31 @@ function notes_dir(int $uid): string
 }
 
 /** Prečistí HTML z editora – povolí len základné formátovanie, odkazy a vlastné obrázky. */
+/** Z atribútu style ponechá len color a background-color s platnou farbou (#hex, rgb(), rgba()). */
+function note_color_style(string $style, string $fontColor = ''): string
+{
+    $ok = fn(string $v) => preg_match('~^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\))$~i', $v);
+    $out = [];
+    foreach (explode(';', $style) as $decl) {
+        [$k, $v] = array_map('trim', explode(':', $decl, 2) + [1 => '']);
+        $k = strtolower($k);
+        if (($k === 'color' || $k === 'background-color') && $ok($v)) {
+            $out[$k] = $k . ': ' . strtolower($v);
+        }
+    }
+    if ($fontColor !== '' && !isset($out['color']) && $ok(trim($fontColor))) {
+        $out['color'] = 'color: ' . strtolower(trim($fontColor));
+    }
+    return implode('; ', $out);
+}
+
 function sanitize_note(string $html, int $uid): string
 {
     $html = trim($html);
     if ($html === '' || mb_strlen($html) > 500000) {
         return mb_strlen($html) > 500000 ? '' : '';
     }
-    $allowed = ['p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'blockquote', 'a', 'img', 'hr', 'pre', 'code', 'div', 'mark', 'sub', 'sup'];
+    $allowed = ['p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'blockquote', 'a', 'img', 'hr', 'pre', 'code', 'div', 'mark', 'sub', 'sup', 'span', 'font'];
     $doc = new DOMDocument();
     libxml_use_internal_errors(true);
     $doc->loadHTML('<?xml encoding="utf-8"?><div id="__root">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET);
@@ -45,7 +63,26 @@ function sanitize_note(string $html, int $uid): string
                     continue;
                 }
                 $keep = [];
-                if ($tag === 'a') {
+                if ($tag === 'span' || $tag === 'font') {
+                    // farba textu a zvýraznenia – len bezpečné hodnoty farieb
+                    $css = note_color_style($child->getAttribute('style'), $tag === 'font' ? $child->getAttribute('color') : '');
+                    if ($css === '') {
+                        while ($child->firstChild) {
+                            $node->insertBefore($child->firstChild, $child);
+                        }
+                        $node->removeChild($child);
+                        continue;
+                    }
+                    if ($tag === 'font') {
+                        $span = $doc->createElement('span');
+                        while ($child->firstChild) {
+                            $span->appendChild($child->firstChild);
+                        }
+                        $node->replaceChild($span, $child);
+                        $child = $span;
+                    }
+                    $keep = ['style' => $css];
+                } elseif ($tag === 'a') {
                     $href = trim($child->getAttribute('href'));
                     if (preg_match('~^(https?://|mailto:)~i', $href)) {
                         $keep = ['href' => $href, 'target' => '_blank', 'rel' => 'noopener noreferrer'];

@@ -285,6 +285,31 @@ try {
             track_meta_set($id, ['gain' => round($gain, 2), 'peak' => round($peak, 4)]);
             json_out(['ok' => true]);
 
+        // ----- orezanie skladby -----
+        case 'trim_save':
+            // nedeštruktívne: uloží len začiatok, koniec a prechody, súbor ostane nezmenený
+            need_post($method);
+            $id = (int)($input['id'] ?? 0);
+            $tr = own_track($uid, $id);
+            if (!empty($input['clear'])) {
+                db()->prepare('DELETE FROM ' . t('track_trim') . ' WHERE track_id = ?')->execute([$id]);
+            } else {
+                [$s, $e, $fi, $fo] = trim_values($input, (float)$tr['duration']);
+                track_trim_save($id, (float)$tr['duration'], $s, $e, $fi, $fo);
+            }
+            json_out(['track' => get_track($uid, $id)]);
+
+        case 'trim_cut':
+            need_post($method);
+            $mode = ($input['mode'] ?? '') === 'copy' ? 'copy' : 'replace';
+            json_out(['track' => track_trim_cut($uid, (int)($input['id'] ?? 0), $input, $mode), 'mode' => $mode]);
+
+        case 'trim_upload':
+            // strih spravený v prehliadači – hotový MP3 súbor
+            need_post($method);
+            $mode = ($input['mode'] ?? '') === 'copy' ? 'copy' : 'replace';
+            json_out(['track' => track_trim_upload($uid, (int)($input['id'] ?? 0), $_FILES['file'] ?? null, (float)($input['duration'] ?? 0), $mode), 'mode' => $mode]);
+
         // ----- zdieľanie odkazom -----
         case 'share_create':
             need_post($method);

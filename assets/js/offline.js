@@ -218,6 +218,7 @@
     note_save: (d) => 'note:' + d.id,
     item_note_save: (d) => 'inote:' + d.kind + ':' + d.ref,
     lyrics_save: (d) => 'lyr:' + d.id,
+    trim_save: (d) => 'trim:' + d.id,
     track_gain: (d) => 'gain:' + d.id,
     played: null,
     playlist_add: null,

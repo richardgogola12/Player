@@ -1006,3 +1006,44 @@ button.cbx.cbx-open { border-color: var(--bs-primary); box-shadow: 0 0 0 .2rem r
 .item-note-body img { max-height: 220px; }
 .tree-has-note { color: var(--pl-accent); font-size: .8em; opacity: .85; }
 .note-sec-list .note-sec-label { color: var(--pl-accent); }
+
+/* automatické udržiavanie offline – ikonka pri playlistoch, zložkách, obľúbených a nedávno hraných */
+.off-auto-ico { color: var(--bs-success); font-size: .8em; margin-left: .3rem; vertical-align: .05em; }
+.off-auto-ico.part { opacity: .6; }
+.nav-link .off-auto-ico { margin-left: .35rem; }
+.sidebar.mini .nav-link .off-auto-ico { display: none; }
+.vh-off { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--bs-success); background: rgba(var(--bs-success-rgb), .12); border-radius: 999px; padding: .1rem .6rem; margin: .15rem 0 .25rem; }
+
+/* editor orezania */
+.trim-wave { position: relative; height: 170px; border-radius: .75rem; background: var(--pl-hover, rgba(128,128,128,.08)); overflow: hidden; touch-action: none; cursor: text; user-select: none; }
+.trim-wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.trim-shade { position: absolute; top: 0; bottom: 0; background: rgba(0,0,0,.28); pointer-events: none; }
+#trim-shade-l { left: 0; }
+#trim-shade-r { right: 0; }
+.trim-h { position: absolute; top: 0; bottom: 0; width: 24px; margin-left: -12px; cursor: ew-resize; z-index: 2; }
+.trim-h::before { content: ''; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--pl-accent); }
+.trim-h span { position: absolute; left: 3px; top: 4px; width: 18px; height: 22px; border-radius: 5px; background: var(--pl-accent); color: #fff; font-weight: 700; font-size: .8rem; line-height: 22px; text-align: center; }
+#trim-h-e span { top: auto; bottom: 4px; }
+.trim-ph { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--bs-body-color); opacity: .8; pointer-events: none; z-index: 1; }
+.trim-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: .5rem; text-align: center; padding: 1rem; background: rgba(var(--bs-body-bg-rgb), .75); font-size: .9rem; z-index: 3; }
+.trim-msg[hidden] { display: none; }
+.trim-transport { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
+.trim-cursor { font-size: .85rem; color: var(--bs-secondary-color); }
+.trim-cursor b { font-variant-numeric: tabular-nums; color: var(--bs-body-color); }
+.trim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin-top: .85rem; }
+.trim-grid input.font-monospace { min-width: 5.5rem; }
+.tr-trim { font-size: .8em; color: var(--bs-secondary-color); }
+@media (max-width: 575.98px) { .trim-wave { height: 140px; } .trim-grid { grid-template-columns: 1fr 1fr; } .trim-field:not(.trim-field-sm) { grid-column: 1 / -1; } }
+
+/* farby v poznámkach */
+.note-toolbar { position: sticky; }
+.note-toolbar [data-note="color"] { position: relative; }
+.note-color-bar { position: absolute; left: 9px; right: 9px; bottom: 5px; height: 3px; border-radius: 2px; background: #e5484d; }
+.note-colors { position: absolute; z-index: 20; width: 248px; padding: .5rem .6rem .6rem; border-radius: .75rem; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); }
+.note-colors[hidden] { display: none; }
+.note-colors .nc-label { font-size: .75rem; color: var(--bs-secondary-color); margin: .15rem 0 .3rem; }
+.note-colors .nc-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: .35rem; }
+.note-toolbar .note-colors .nc-sw { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--bs-border-color); padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: .85rem; cursor: pointer; position: relative; overflow: hidden; }
+.note-toolbar .note-colors .nc-sw:hover { transform: scale(1.12); background-blend-mode: normal; }
+.note-colors .nc-none { background: transparent; color: var(--bs-secondary-color); }
+.note-colors .nc-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }

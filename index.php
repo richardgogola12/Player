@@ -360,6 +360,89 @@ page_head('Prehrávač', 'app-page');
   </div>
 </div>
 
+<div class="modal fade" id="modal-trim" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered modal-xl modal-fullscreen-md-down">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div class="overflow-hidden"><h5 class="modal-title text-truncate"><i class="bi bi-scissors"></i> Orezať skladbu</h5><div class="small text-body-secondary text-truncate" id="trim-sub"></div></div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button>
+      </div>
+      <div class="modal-body">
+        <div class="trim-wave" id="trim-wave">
+          <canvas id="trim-cv"></canvas>
+          <div class="trim-shade" id="trim-shade-l"></div><div class="trim-shade" id="trim-shade-r"></div>
+          <div class="trim-h" id="trim-h-s" data-h="s" title="Začiatok – potiahnite"><span>[</span></div>
+          <div class="trim-h" id="trim-h-e" data-h="e" title="Koniec – potiahnite"><span>]</span></div>
+          <div class="trim-ph" id="trim-ph"></div>
+          <div class="trim-msg" id="trim-msg"><div class="spinner-border spinner-border-sm"></div> Načítavam zvukovú stopu…</div>
+        </div>
+        <div class="d-flex align-items-center gap-2 mt-1 small text-body-secondary">
+          <span id="trim-view-a">0:00</span>
+          <input type="range" class="form-range flex-grow-1" id="trim-scroll" min="0" max="1000" value="0" aria-label="Posun priblíženia" hidden>
+          <span class="ms-auto" id="trim-view-b"></span>
+        </div>
+        <div class="trim-transport">
+          <button type="button" class="btn btn-primary btn-pill" data-trim="play"><i class="bi bi-play-fill"></i> <span>Prehrať výber</span></button>
+          <button type="button" class="btn btn-outline-secondary btn-pill" data-trim="play-end" title="Prehrať posledné 4 sekundy pred koncom"><i class="bi bi-skip-end"></i> Koniec</button>
+          <span class="trim-cursor" title="Pozícia kurzora (kliknite do vlny)"><i class="bi bi-cursor-text"></i> <b id="trim-cur">0:00.0</b></span>
+          <div class="btn-group ms-auto" role="group" aria-label="Priblíženie">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-out" title="Oddialiť"><i class="bi bi-zoom-out"></i></button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-fit" title="Celá skladba"><i class="bi bi-arrows-angle-expand"></i></button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-in" title="Priblížiť okolo kurzora"><i class="bi bi-zoom-in"></i></button>
+          </div>
+        </div>
+        <div class="trim-grid">
+          <div class="trim-field">
+            <label class="form-label small mb-1" for="trim-s">Začiatok</label>
+            <div class="input-group input-group-sm">
+              <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="s" data-d="-0.1" title="−0,1 s">−</button>
+              <input type="text" class="form-control text-center font-monospace" id="trim-s" inputmode="decimal" autocomplete="off">
+              <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="s" data-d="0.1" title="+0,1 s">+</button>
+              <button type="button" class="btn btn-outline-secondary" data-trim="set" data-k="s" title="Začiatok na pozíciu kurzora"><i class="bi bi-cursor-text"></i></button>
+            </div>
+          </div>
+          <div class="trim-field">
+            <label class="form-label small mb-1" for="trim-e">Koniec</label>
+            <div class="input-group input-group-sm">
+              <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="e" data-d="-0.1" title="−0,1 s">−</button>
+              <input type="text" class="form-control text-center font-monospace" id="trim-e" inputmode="decimal" autocomplete="off">
+              <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="e" data-d="0.1" title="+0,1 s">+</button>
+              <button type="button" class="btn btn-outline-secondary" data-trim="set" data-k="e" title="Koniec na pozíciu kurzora"><i class="bi bi-cursor-text"></i></button>
+            </div>
+          </div>
+          <div class="trim-field trim-field-sm">
+            <label class="form-label small mb-1" for="trim-fi">Zosilnenie na začiatku (s)</label>
+            <input type="number" class="form-control form-control-sm" id="trim-fi" min="0" max="30" step="0.5" value="0">
+          </div>
+          <div class="trim-field trim-field-sm">
+            <label class="form-label small mb-1" for="trim-fo">Stlmenie na konci (s)</label>
+            <input type="number" class="form-control form-control-sm" id="trim-fo" min="0" max="30" step="0.5" value="0">
+          </div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-trim="silence" title="Nájde ticho na začiatku a na konci skladby"><i class="bi bi-magic"></i> Orezať ticho</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-trim="reset"><i class="bi bi-arrow-counterclockwise"></i> Celá skladba</button>
+          <span class="small text-body-secondary ms-auto">Výsledná dĺžka: <b id="trim-len">–</b></span>
+        </div>
+        <div class="small text-body-secondary mt-2" id="trim-help"></div>
+      </div>
+      <div class="modal-footer justify-content-between">
+        <button type="button" class="btn btn-outline-danger" data-trim="clear" id="trim-clear" hidden><i class="bi bi-x-circle"></i> Zrušiť orezanie</button>
+        <div class="d-flex flex-wrap gap-2 ms-auto">
+          <div class="dropdown" id="trim-cut-wrap">
+            <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" id="trim-cut-btn"><i class="bi bi-scissors"></i> Vystrihnúť do súboru</button>
+            <ul class="dropdown-menu dropdown-menu-end shadow">
+              <li><button type="button" class="dropdown-item" data-trim="cut" data-mode="replace"><i class="bi bi-file-earmark-break"></i> Nahradiť pôvodný súbor</button></li>
+              <li><button type="button" class="dropdown-item" data-trim="cut" data-mode="copy"><i class="bi bi-files"></i> Uložiť ako novú skladbu</button></li>
+            </ul>
+          </div>
+          <button type="button" class="btn btn-primary" data-trim="save"><i class="bi bi-check2"></i> Uložiť orezanie</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal fade" id="modal-note-view" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg modal-fullscreen-sm-down">
     <div class="modal-content">
@@ -398,6 +481,7 @@ page_head('Prehrávač', 'app-page');
         <span class="sep"></span>
         <button type="button" data-cmd="insertUnorderedList" title="Odrážky"><i class="bi bi-list-ul"></i></button>
         <button type="button" data-cmd="insertOrderedList" title="Číslovaný zoznam"><i class="bi bi-list-ol"></i></button>
+        <button type="button" data-note="color" title="Farba textu a zvýraznenie" aria-haspopup="true"><i class="bi bi-palette"></i><span class="note-color-bar" id="note-color-bar"></span></button>
         <button type="button" data-cmd="hiliteColor" title="Zvýrazniť"><i class="bi bi-highlighter"></i></button>
         <button type="button" data-cmd="insertHorizontalRule" title="Čiara"><i class="bi bi-hr"></i></button>
         <span class="sep"></span>
