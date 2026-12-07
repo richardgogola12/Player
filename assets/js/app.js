@@ -147,7 +147,7 @@
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         queue: S.queue, orig: S.orig, qi: S.qi, pos: audio.currentTime || 0, vol: audio.volume, muted: audio.muted,
-        shuffle: S.shuffle, repeat: S.repeat, context: S.context, rate: S.rate, sort: S.sort
+        shuffle: S.shuffle, repeat: S.repeat, context: S.context, src: S.src || '', rate: S.rate, sort: S.sort
       }));
     } catch (e) { /* ignore */ }
   }
@@ -197,12 +197,14 @@
     return a;
   }
 
-  function playList(ids, start = 0, context = '', force = false) {
+  function playList(ids, start = 0, context = '', force = false, src) {
     ids = ids.filter(id => S.byId.has(id));
     if (!ids.length) return;
-    if (!force && locked()) { switchGuard(ids[start] ?? ids[0], () => playList(ids, start, context, true)); return; }
+    if (src === undefined) src = srcHash();
+    if (!force && locked()) { switchGuard(ids[start] ?? ids[0], () => playList(ids, start, context, true, src)); return; }
     S.orig = ids.slice();
     S.context = context;
+    S.src = src;
     if (S.shuffle) {
       const first = ids[start] ?? ids[0];
       S.queue = [first, ...shuffled(ids.filter((_, i) => i !== start))];
@@ -472,6 +474,7 @@
   // ------------------------------------------------------------------ stavový pás (základné nastavenia vždy na očiach)
   const END_SHORT = { stop: 'zastaviť', repeat: 'znova od začiatku', library: 'knižnica', similar: 'podobné', random: 'náhodné', favorites: 'obľúbené', unplayed: 'nepočúvané' };
   const statusHtml = () => `
+    <button type="button" class="st-chip st-src" data-action="go-source" data-st="src" hidden title="Prejsť na zoznam, z ktorého hrá hudba"><i class="bi bi-music-note-list"></i><span class="st-k">Hrá z:</span> <b></b></button>
     <div class="dropup st-wrap"><button type="button" class="st-chip" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' data-st="after" title="Čo sa stane po skončení skladby"><i class="bi"></i><span class="st-k">Po skladbe:</span> <b></b></button><ul class="dropdown-menu shadow after-menu"></ul></div>
     <button type="button" class="st-chip" data-action="repeat" data-st="repeat" title="Opakovanie (R)"><i class="bi"></i><span class="st-k">Opakovanie:</span> <b></b></button>
     <button type="button" class="st-chip" data-action="shuffle" data-st="shuffle" title="Náhodné poradie (S)"><i class="bi bi-shuffle"></i><span class="st-k">Náhodne:</span> <b></b></button>
@@ -492,6 +495,7 @@
     set('shuffle', S.shuffle, S.shuffle ? 'zap.' : 'vyp.');
     set('end', S.prefs.endAction !== 'stop', END_SHORT[S.prefs.endAction] || S.prefs.endAction);
     set('protect', p.on, p.on ? 'zap.' : 'vyp.', p.on ? 'bi-lock-fill' : 'bi-unlock');
+    $$('[data-st="src"]').forEach(b => { const on = !!(current() && (S.src || S.context)); b.hidden = !on; b.querySelector('b').textContent = S.context || 'fronta'; b.classList.toggle('on', on && !audio.paused); });
     const sl = S.sleepEndOfTrack ? 'po skladbe' : S.sleepAt ? fmtTime((S.sleepAt - Date.now()) / 1000) : '';
     $$('[data-st="sleep"]').forEach(b => { b.hidden = !sl; b.querySelector('b').textContent = sl; b.classList.toggle('on', !!sl); });
   }
@@ -546,7 +550,7 @@
     if (override) { S.queue.splice(S.qi + 1, S.queue.length, ...ids); S.orig = S.queue.slice(); }
     else { S.queue.push(...ids); S.orig.push(...ids); }
     const labels = { library: 'Knižnica', similar: 'Podobné skladby', random: 'Náhodný výber', favorites: 'Obľúbené (náhodne)', unplayed: 'Nepočúvané' };
-    S.context = labels[action] || 'Automaticky';
+    S.context = labels[action] || 'Automaticky'; S.src = '';
     playIndex(S.qi + 1, true);
     P.toast('Pokračujem: ' + S.context);
   }
@@ -655,6 +659,78 @@
     saveState(); render();
   }
 
+  // ------------------------------------------------------------------ odkiaľ hrá hudba (zoznam, playlist, zložka)
+  /** Aktuálna stránka ako zdroj prehrávania (bez dočasných stránok). */
+  function srcHash() {
+    const h = location.hash || '#library';
+    if (/^#(settings|upload|more|stats|visualizer|queue)\b/.test(h)) return S.src || '';
+    if ($('#search') && $('#search').value.trim()) return '#search:' + $('#search').value.trim();
+    return h;
+  }
+  function goSource() {
+    closeNowPlaying(true); closeCtx();
+    let h = S.src || '';
+    if (!h) { location.hash = '#queue'; return; }
+    const reveal = () => setTimeout(() => {
+      const t = current(); if (!t) return;
+      const row = $(`.track-row[data-id="${t.id}"]`);
+      if (row) { row.scrollIntoView({ block: 'center', behavior: S.prefs.animations ? 'smooth' : 'auto' }); row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+    }, 120);
+    if (h.startsWith('#search:')) { const q = h.slice(8); $('#search').value = q; if (location.hash === '#library') render(); else location.hash = '#library'; reveal(); return; }
+    if ($('#search').value) $('#search').value = '';
+    // zložka/playlist v strome: rozbaliť cestu
+    const m = h.match(/^#(playlist|smart|folder)\/(.+)$/);
+    if (m) {
+      const id = decodeURIComponent(m[2]);
+      const fid = m[1] === 'folder' ? id : folderOf((m[1] === 'playlist' ? 'p:' : 's:') + id);
+      if (fid) { folderPath(fid).forEach(f => FOLD_OPEN.add(f.id)); saveFoldOpen(); renderSidePlaylists(); }
+    }
+    if (location.hash === h) { render(); } else location.hash = h;
+    reveal();
+  }
+  /** Označí v menu (aj na stránke Playlisty) playlist / zložku / sekciu, z ktorej hrá hudba. */
+  function markSource() {
+    $$('.src-on, .src-in').forEach(el => el.classList.remove('src-on', 'src-in', 'src-paused'));
+    $$('.src-ind').forEach(el => el.remove());
+    const h = current() ? (S.src || '') : '';
+    if (!h || h.startsWith('#search:')) return;
+    const paused = audio.paused;
+    const mark = (el, cls) => {
+      if (!el) return;
+      el.classList.add(cls); if (paused) el.classList.add('src-paused');
+      if (cls === 'src-on' && !el.querySelector('.src-ind')) {
+        const ind = document.createElement('span'); ind.className = 'src-ind'; ind.title = 'Odtiaľto hrá hudba'; ind.innerHTML = '<span></span><span></span><span></span>';
+        const before = el.querySelector('.tree-n, .pl-drag, .tree-play'); if (before) before.before(ind); else el.appendChild(ind);
+      }
+    };
+    const m = h.match(/^#(\w+)(?:\/(.+))?$/); if (!m) return;
+    const type = m[1], id = m[2] ? decodeURIComponent(m[2]) : '';
+    let fid = '';
+    if (type === 'playlist') {
+      $$(`#side-playlists [data-pl-link="${CSS.escape(id)}"]`).forEach(el => mark(el, 'src-on'));
+      $$(`.tree-page [data-tree-item="p:${CSS.escape(id)}"]`).forEach(el => mark(el, 'src-on'));
+      fid = folderOf('p:' + id);
+    } else if (type === 'smart') {
+      $$(`#side-playlists [data-smart-link="${CSS.escape(id)}"]`).forEach(el => mark(el, 'src-on'));
+      $$(`.tree-page [data-tree-item="s:${CSS.escape(id)}"]`).forEach(el => mark(el, 'src-on'));
+      fid = folderOf('s:' + id);
+    } else if (type === 'folder') {
+      $$(`#side-playlists [data-folder-link="${CSS.escape(id)}"]`).forEach(el => mark(el, 'src-on'));
+      $$(`.tree-page [data-tree-item="f:${CSS.escape(id)}"] > .tree-row`).forEach(el => mark(el, 'src-on'));
+      const f = folders().find(x => x.id === id); fid = f ? f.parent : '';
+    } else {
+      const nav = { album: 'albums', artist: 'artists', genre: 'genres' }[type] || type;
+      $$(`.sidebar a.nav-link[data-nav="${CSS.escape(nav)}"], .bottom-nav a[data-nav="${CSS.escape(nav)}"]`).forEach(el => mark(el, 'src-on'));
+    }
+    if (fid) folderPath(fid).forEach(f => {
+      $$(`#side-playlists [data-folder-link="${CSS.escape(f.id)}"]`).forEach(el => mark(el, 'src-in'));
+      $$(`.tree-page [data-tree-item="f:${CSS.escape(f.id)}"] > .tree-row`).forEach(el => mark(el, 'src-in'));
+    });
+    if (['playlist', 'smart', 'folder'].includes(type)) $$('.sidebar [data-side-toggle="pl"], .bottom-nav a[data-nav="playlists"]').forEach(el => mark(el, 'src-in'));
+  }
+  audio.addEventListener('play', () => { markSource(); updateStatus(); });
+  audio.addEventListener('pause', () => { markSource(); updateStatus(); });
+
   // ------------------------------------------------------------------ UI prehrávača
   function updateNowPlaying() {
     const t = current();
@@ -667,6 +743,8 @@
     $('#np-bg').style.backgroundImage = `url("${c}")`;
     coverTint(t);
     $('#np-context').textContent = S.context ? 'Hrá z: ' + S.context : 'Práve hrá';
+    $('#np-context').classList.toggle('np-src-link', !!(S.src || S.context));
+    markSource();
     document.title = t ? `${t.title} – ${t.artist || ''}` : 'Prehrávač';
     updateFav();
     refreshNotes();
@@ -2713,6 +2791,7 @@
     $$('#side-playlists [data-pl-link]').forEach(a => a.classList.toggle('active', route.name === 'playlist' && a.dataset.plLink === route.arg));
     $$('#side-playlists [data-smart-link]').forEach(a => a.classList.toggle('active', route.name === 'smart' && a.dataset.smartLink === route.arg));
     $$('#side-playlists [data-folder-link]').forEach(a => a.classList.toggle('active', route.name === 'folder' && a.dataset.folderLink === route.arg));
+    if (S.loaded) markSource();
   }
 
   function renderSidePlaylists() {
@@ -5195,7 +5274,8 @@
     if (pg) {
       e.preventDefault(); e.stopPropagation();
       const [list, name] = groupTracks(pg.dataset.playGroup);
-      playList(list.map(t => t.id), 0, name);
+      const gi = pg.dataset.playGroup.indexOf(':');
+      playList(list.map(t => t.id), 0, name, false, '#' + pg.dataset.playGroup.slice(0, gi) + '/' + encodeURIComponent(pg.dataset.playGroup.slice(gi + 1)));
       return;
     }
     const a = e.target.closest('[data-action]'); if (!a) return;
@@ -5216,6 +5296,7 @@
         case 'speed': cycleSpeed(); break;
         case 'sleep-timer': sleepTimer(); break;
         case 'equalizer': openEq(); break;
+        case 'go-source': goSource(); break;
         case 'eq-pin': toggleEqPin(); break;
         case 'eqd-collapse': setPref('eqDockOpen', !S.prefs.eqDockOpen); break;
         case 'np-add-playlist': if (current()) pickPlaylist([current().id]); break;
@@ -5471,7 +5552,7 @@
     try { await loadAll(); } catch (e) { $('#view').innerHTML = `<div class="alert alert-danger m-3">${esc(e.message)}</div>`; return; }
     await LOCAL.init().catch(() => {});
     if (st && Array.isArray(st.queue) && S.prefs.resume) {
-      S.queue = st.queue.filter(id => S.byId.has(id)); S.orig = (st.orig || st.queue).filter(id => S.byId.has(id)); S.context = st.context || '';
+      S.queue = st.queue.filter(id => S.byId.has(id)); S.orig = (st.orig || st.queue).filter(id => S.byId.has(id)); S.context = st.context || ''; S.src = st.src || '';
       const curId = st.queue[st.qi];
       S.qi = S.queue.indexOf(curId);
       if (S.qi >= 0) playIndex(S.qi, false, st.pos || 0);

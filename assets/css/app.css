@@ -961,3 +961,27 @@ button.cbx.cbx-open { border-color: var(--bs-primary); box-shadow: 0 0 0 .2rem r
 .key-add.capturing { border-color: var(--bs-primary); background: rgba(var(--bs-primary-rgb), .12); animation: key-pulse 1s infinite; }
 @keyframes key-pulse { 50% { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .2); } }
 @media (min-width: 1200px) { .keys-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 32px; } .key-row:nth-child(2) { border-top: 0; } }
+
+/* ---------- Odkiaľ hrá hudba (1.23) */
+.src-ind { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: auto; padding-left: 6px; flex: none; }
+.src-ind span { width: 3px; height: 100%; border-radius: 2px; background: var(--pl-accent); animation: src-bar .9s ease-in-out infinite; transform-origin: bottom; }
+.src-ind span:nth-child(2) { animation-delay: -.3s; } .src-ind span:nth-child(3) { animation-delay: -.6s; }
+@keyframes src-bar { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+.src-paused .src-ind span { animation: none; transform: scaleY(.45); opacity: .7; }
+.src-on, .src-on > .tree-name b { color: var(--pl-accent) !important; font-weight: 600; }
+.tree-side .src-on .tree-n, .tree-side .src-on + .tree-n { margin-left: 6px; }
+.src-in > .bi-folder2, .src-in > .bi-folder2-open, .src-in .tree-ico .bi, .src-in > .side-group-ico, .src-in > .bi-collection-play { color: var(--pl-accent); }
+.src-in { position: relative; }
+.tree-side .src-in::after, .side-group-btn.src-in::after, .bottom-nav a.src-in::after { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--pl-accent); right: 8px; top: 50%; transform: translateY(-50%); }
+.tree-side .tree-folder > .tree-row.src-in::after { right: 34px; }
+.bottom-nav a.src-in::after, .bottom-nav a.src-on::after { right: auto; left: calc(50% + 10px); top: 6px; transform: none; }
+.bottom-nav a.src-on .src-ind { position: absolute; left: calc(50% + 10px); top: 4px; height: 10px; padding: 0; }
+.bottom-nav a { position: relative; }
+.side-group-btn.src-in::after { right: 30px; }
+.st-chip.st-src b { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+.st-chip.st-src.on { color: var(--pl-accent); border-color: color-mix(in srgb, var(--pl-accent) 40%, transparent); }
+.np-context-btn { border: 0; background: none; color: inherit; opacity: .75; letter-spacing: .04em; padding: 4px 8px; border-radius: 999px; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-context-btn.np-src-link { opacity: .95; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.np-context-btn.np-src-link:hover { background: rgba(255,255,255,.12); }
+.track-row.flash { animation: row-flash 1.4s ease-out; }
+@keyframes row-flash { 0%, 40% { background: color-mix(in srgb, var(--pl-accent) 22%, transparent); } 100% { background: transparent; } }

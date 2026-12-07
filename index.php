@@ -179,7 +179,7 @@ page_head('Prehrávač', 'app-page');
   <div class="np-inner">
     <div class="np-header">
       <button class="btn btn-icon" data-action="close-now-playing" aria-label="Zavrieť"><i class="bi bi-chevron-down fs-4"></i></button>
-      <span class="small text-uppercase opacity-75" id="np-context">Práve hrá</span>
+      <button type="button" class="np-context-btn small text-uppercase" id="np-context" data-action="go-source" title="Prejsť na zoznam, z ktorého hrá hudba">Práve hrá</button>
       <div class="dropdown">
         <button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots-vertical fs-5"></i></button>
         <ul class="dropdown-menu dropdown-menu-end shadow">
