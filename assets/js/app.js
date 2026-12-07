@@ -199,7 +199,29 @@
     return { playlist: 'p', folder: 'f', smart: 's' }[m[1]] + ':' + decodeURIComponent(m[2]);
   }
   const itemNoteBtn = (key) => `<button class="btn btn-outline-secondary btn-pill" data-item-note="${esc(key)}" title="${itemNote(key) ? 'Upraviť poznámku' : 'Pridať poznámku'}"><i class="bi ${itemNote(key) ? 'bi-journal-text' : 'bi-journal-plus'}"></i><span class="d-none d-sm-inline"> Poznámka</span></button>`;
-  const itemNoteBlock = (key) => { const h = itemNote(key); return h ? `<section class="item-note"><div class="item-note-head"><i class="bi bi-journal-text"></i> <b>Poznámka</b><button type="button" class="btn btn-sm btn-link ms-auto" data-item-note="${esc(key)}"><i class="bi bi-pencil"></i> Upraviť</button></div><div class="note-view item-note-body">${h}</div></section>` : ''; };
+  const INOTE_CLOSED = (() => { try { return new Set(JSON.parse(localStorage.getItem('player.inote.closed') || '[]')); } catch (e) { return new Set(); } })();
+  const itemNoteBlock = (key) => {
+    const h = itemNote(key); if (!h) return '';
+    const closed = INOTE_CLOSED.has(key);
+    const first = (() => { const d = document.createElement('div'); d.innerHTML = h; return (d.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 140); })();
+    return `<section class="item-note${closed ? ' closed' : ''}" data-inote="${esc(key)}">
+      <div class="item-note-head" data-inote-toggle role="button" tabindex="0" aria-expanded="${!closed}">
+        <span class="item-note-ico"><i class="bi bi-journal-text"></i></span><b>Poznámka</b>
+        <span class="item-note-peek text-truncate">${esc(first)}</span>
+        <button type="button" class="btn btn-sm btn-pill btn-outline-secondary item-note-edit" data-item-note="${esc(key)}"><i class="bi bi-pencil"></i><span class="d-none d-sm-inline"> Upraviť</span></button>
+        <button type="button" class="btn btn-icon btn-sm item-note-chev" data-inote-toggle aria-label="${closed ? 'Rozbaliť' : 'Zbaliť'}" title="${closed ? 'Rozbaliť' : 'Zbaliť'}"><i class="bi bi-chevron-down"></i></button>
+      </div><div class="note-view item-note-body">${h}</div></section>`;
+  };
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-inote-toggle]'); if (!t || e.target.closest('[data-item-note]')) return;
+    const sec = t.closest('[data-inote]'); if (!sec) return;
+    const key = sec.dataset.inote, closed = !sec.classList.contains('closed');
+    sec.classList.toggle('closed', closed);
+    sec.querySelector('.item-note-head').setAttribute('aria-expanded', String(!closed));
+    if (closed) INOTE_CLOSED.add(key); else INOTE_CLOSED.delete(key);
+    try { localStorage.setItem('player.inote.closed', JSON.stringify([...INOTE_CLOSED])); } catch (err) { /* ignore */ }
+  });
+  document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.item-note-head[data-inote-toggle]')) { e.preventDefault(); e.target.click(); } });
 
   const T = (id) => S.byId.get(id);
   const current = () => T(S.queue[S.qi]);
@@ -4361,7 +4383,7 @@
   }
   // ------------------------------------------------------------------ profily nastavení (uložené v účte na webe)
   const PROFILE_SKIP = ['smart', 'folders', 'inFolder', 'plTree', 'plOrder', 'trackEnd', 'eqUser'];
-  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab'];
+  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed'];
   function profileSnapshot() {
     const prefs = JSON.parse(JSON.stringify(S.prefs));
     PROFILE_SKIP.forEach(k => delete prefs[k]);
