@@ -985,3 +985,12 @@ button.cbx.cbx-open { border-color: var(--bs-primary); box-shadow: 0 0 0 .2rem r
 .np-context-btn.np-src-link:hover { background: rgba(255,255,255,.12); }
 .track-row.flash { animation: row-flash 1.4s ease-out; }
 @keyframes row-flash { 0%, 40% { background: color-mix(in srgb, var(--pl-accent) 22%, transparent); } 100% { background: transparent; } }
+
+/* ---------- Poznámky k playlistom a zložkám (1.24) */
+.item-note { margin: 4px 0 16px; border: 1px solid var(--bs-border-color); border-left: 4px solid var(--pl-accent); border-radius: 14px; background: var(--pl-surface); overflow: hidden; }
+.item-note-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0 14px; color: var(--pl-accent); }
+.item-note-head b { color: var(--bs-body-color); }
+.item-note-body { padding: 6px 14px 12px; max-height: 320px; overflow: auto; }
+.item-note-body img { max-height: 220px; }
+.tree-has-note { color: var(--pl-accent); font-size: .8em; opacity: .85; }
+.note-sec-list .note-sec-label { color: var(--pl-accent); }

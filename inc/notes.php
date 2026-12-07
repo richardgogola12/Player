@@ -123,7 +123,13 @@ function save_note_image(int $uid, array $f): string
 function orphan_note_images(): array
 {
     $used = [];
-    foreach (db()->query('SELECT content FROM ' . t('notes')) as $r) {
+    $rows = db()->query('SELECT content FROM ' . t('notes'))->fetchAll();
+    try {
+        $rows = array_merge($rows, db()->query('SELECT content FROM ' . t('item_notes'))->fetchAll());
+    } catch (Throwable $e) {
+        return []; // tabuľka ešte neexistuje – radšej nič nemazať
+    }
+    foreach ($rows as $r) {
         if (preg_match_all('~note_image\.php\?f=(\d+/[a-f0-9]{40}\.\w+)~', $r['content'], $m)) {
             foreach ($m[1] as $f) {
                 $used[$f] = true;

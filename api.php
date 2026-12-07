@@ -633,7 +633,34 @@ try {
                 $l['count'] = (int)$l['count'];
                 $l['tracks'] = $map[$l['id']] ?? [];
             }
-            json_out(['playlists' => $lists]);
+            // poznámky k playlistom (p), zložkám (f) a inteligentným playlistom (s)
+            $st = db()->prepare('SELECT kind, ref, content FROM ' . t('item_notes') . ' WHERE user_id = ?');
+            $st->execute([$uid]);
+            $notes = [];
+            foreach ($st->fetchAll() as $r) {
+                $notes[$r['kind'] . ':' . $r['ref']] = $r['content'];
+            }
+            json_out(['playlists' => $lists, 'item_notes' => $notes ?: new stdClass()]);
+
+        case 'item_note_save':
+            need_post($method);
+            session_write_close();
+            $kind = (string)($input['kind'] ?? '');
+            $ref = (string)($input['ref'] ?? '');
+            if (!in_array($kind, ['p', 'f', 's'], true) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/', $ref)) {
+                json_out(['error' => 'Neplatná položka.'], 422);
+            }
+            if ($kind === 'p') {
+                own_playlist($uid, (int)$ref);
+            }
+            $html = sanitize_note((string)($input['content'] ?? ''), $uid);
+            if ($html === '') {
+                db()->prepare('DELETE FROM ' . t('item_notes') . ' WHERE user_id = ? AND kind = ? AND ref = ?')->execute([$uid, $kind, $ref]);
+            } else {
+                db()->prepare('INSERT INTO ' . t('item_notes') . ' (user_id, kind, ref, content, updated_at) VALUES (?, ?, ?, ?, NOW())
+                    ON DUPLICATE KEY UPDATE content = VALUES(content), updated_at = NOW()')->execute([$uid, $kind, $ref, $html]);
+            }
+            json_out(['ok' => true, 'content' => $html, 'has' => $html !== '']);
 
         case 'playlist_create':
             need_post($method);
@@ -662,6 +689,7 @@ try {
             need_post($method);
             $pid = own_playlist($uid, (int)($input['id'] ?? 0));
             db()->prepare('DELETE FROM ' . t('playlists') . ' WHERE id = ?')->execute([$pid]);
+            db()->prepare('DELETE FROM ' . t('item_notes') . " WHERE user_id = ? AND kind = 'p' AND ref = ?")->execute([$uid, (string)$pid]);
             json_out(['ok' => true]);
 
         case 'playlist_add':

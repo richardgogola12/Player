@@ -50,7 +50,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     tapWindow: 1500,
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
@@ -172,7 +172,7 @@
     applyPrefs();
     setTracks(tr.tracks);
     S.customOrder = Array.isArray(tr.order) ? tr.order : [];
-    S.playlists = pl.playlists;
+    S.playlists = pl.playlists; setItemNotes(pl.item_notes);
     S.loaded = true;
   }
   function setTracks(list) {
@@ -180,7 +180,26 @@
     S.byId = new Map(list.map(t => [t.id, t]));
   }
   async function reloadTracks() { const r = await P.api('tracks'); setTracks(r.tracks); if (Array.isArray(r.order)) S.customOrder = r.order; scheduleAutoSync(); }
-  async function reloadPlaylists() { S.playlists = (await P.api('playlists')).playlists; renderSidePlaylists(); scheduleAutoSync(); }
+  async function reloadPlaylists() { const r = await P.api('playlists'); S.playlists = r.playlists; setItemNotes(r.item_notes); renderSidePlaylists(); scheduleAutoSync(); }
+  /** Poznámky k playlistom (p:ID), zložkám (f:ID) a inteligentným playlistom (s:ID). */
+  S.itemNotes = new Map();
+  function setItemNotes(o) { if (o && typeof o === 'object') S.itemNotes = new Map(Object.entries(o)); }
+  const itemNote = (key) => (key && S.itemNotes.get(key)) || '';
+  function itemName(key) {
+    const k = key[0], id = key.slice(2);
+    if (k === 'p') { const p = S.playlists.find(x => x.id === +id); return p ? p.name : ''; }
+    if (k === 'f') { const f = folders().find(x => x.id === id); return f ? f.name : ''; }
+    if (k === 's') { const sp = smartLists().find(x => x.id === id); return sp ? sp.name : ''; }
+    return '';
+  }
+  const ITEM_KIND = { p: 'playlistu', f: 'zložke', s: 'inteligentnému playlistu' };
+  /** Kľúč položky (p:/f:/s:), z ktorej hrá hudba. */
+  function srcItemKey() {
+    const m = (S.src || '').match(/^#(playlist|folder|smart)\/(.+)$/); if (!m) return '';
+    return { playlist: 'p', folder: 'f', smart: 's' }[m[1]] + ':' + decodeURIComponent(m[2]);
+  }
+  const itemNoteBtn = (key) => `<button class="btn btn-outline-secondary btn-pill" data-item-note="${esc(key)}" title="${itemNote(key) ? 'Upraviť poznámku' : 'Pridať poznámku'}"><i class="bi ${itemNote(key) ? 'bi-journal-text' : 'bi-journal-plus'}"></i><span class="d-none d-sm-inline"> Poznámka</span></button>`;
+  const itemNoteBlock = (key) => { const h = itemNote(key); return h ? `<section class="item-note"><div class="item-note-head"><i class="bi bi-journal-text"></i> <b>Poznámka</b><button type="button" class="btn btn-sm btn-link ms-auto" data-item-note="${esc(key)}"><i class="bi bi-pencil"></i> Upraviť</button></div><div class="note-view item-note-body">${h}</div></section>` : ''; };
 
   const T = (id) => S.byId.get(id);
   const current = () => T(S.queue[S.qi]);
@@ -744,6 +763,7 @@
     coverTint(t);
     $('#np-context').textContent = S.context ? 'Hrá z: ' + S.context : 'Práve hrá';
     $('#np-context').classList.toggle('np-src-link', !!(S.src || S.context));
+    if (S.loaded) updNoteRoute();
     markSource();
     document.title = t ? `${t.title} – ${t.artist || ''}` : 'Prehrávač';
     updateFav();
@@ -2438,7 +2458,7 @@
         h += `<div class="tree-folder${open ? ' open' : ''}" data-tree-item="f:${esc(f.id)}"><div class="tree-row tree-row-folder" ${pad}>
           <button type="button" class="tree-toggle btn btn-icon btn-sm" data-folder-toggle="${esc(f.id)}" aria-label="Otvoriť / zatvoriť"><i class="bi bi-chevron-right"></i></button>
           <span class="tree-ico"><i class="bi ${open ? 'bi-folder2-open' : 'bi-folder2'}"></i></span>
-          <a class="tree-name" href="#folder/${esc(f.id)}"><b>${esc(f.name)}</b><small class="text-body-secondary">${n} ${plural(n, 'playlist', 'playlisty', 'playlistov')}</small></a>
+          <a class="tree-name" href="#folder/${esc(f.id)}"><b>${esc(f.name)}${itemNote('f:' + f.id) ? ' <i class="bi bi-journal-text tree-has-note" title="Má poznámku"></i>' : ''}</b><small class="text-body-secondary">${n} ${plural(n, 'playlist', 'playlisty', 'playlistov')}</small></a>
           <button class="btn btn-icon btn-sm tree-play" data-play-group="folder:${esc(f.id)}" aria-label="Prehrať zložku" title="Prehrať všetko v zložke"><i class="bi bi-play-fill"></i></button>
           <button class="btn btn-icon btn-sm" data-tree-menu="f:${esc(f.id)}" aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button></div>
           <div class="tree-children">${open ? treeHtml(f.id, mode, depth + 1) : ''}</div></div>`;
@@ -2447,7 +2467,7 @@
     const leaf = (key, href, icon, name, sub, img, play, linkAttr) => mode === 'side'
       ? `<a class="nav-link text-truncate tree-row" ${linkAttr} data-tree-item="${key}" href="${href}" ${pad}><span class="tree-toggle"></span><i class="bi ${icon}"></i> ${esc(name)}<span class="pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span></a>`
       : `<div class="tree-row tree-row-leaf" data-tree-item="${key}" ${pad}><span class="tree-drag pl-drag" data-drag title="Potiahnutím zmeníte poradie"><i class="bi bi-grip-vertical"></i></span>
-          <img class="tree-cover" loading="lazy" src="${esc(img)}" alt=""><a class="tree-name" href="${href}"><b>${icon === 'bi-magic' ? '<i class="bi bi-magic text-primary"></i> ' : ''}${esc(name)}</b><small class="text-body-secondary">${sub}</small></a>
+          <img class="tree-cover" loading="lazy" src="${esc(img)}" alt=""><a class="tree-name" href="${href}"><b>${icon === 'bi-magic' ? '<i class="bi bi-magic text-primary"></i> ' : ''}${esc(name)}${itemNote(key) ? ' <i class="bi bi-journal-text tree-has-note" title="Má poznámku"></i>' : ''}</b><small class="text-body-secondary">${sub}</small></a>
           <button class="btn btn-icon btn-sm tree-play" data-play-group="${play}" aria-label="Prehrať"><i class="bi bi-play-fill"></i></button>
           <button class="btn btn-icon btn-sm" data-tree-menu="${key}" aria-label="Možnosti"><i class="bi bi-three-dots-vertical"></i></button></div>`;
     c.sm.forEach(sp => { const l = mode === 'side' ? [] : smartTracks(sp); h += leaf('s:' + esc(sp.id), '#smart/' + esc(sp.id), 'bi-magic', sp.name, mode === 'side' ? '' : `Inteligentný · ${l.length} ${plural(l.length, 'skladba', 'skladby', 'skladieb')}`, mode === 'side' ? '' : cover(l), 'smart:' + esc(sp.id), `data-smart-link="${esc(sp.id)}"`); });
@@ -2630,6 +2650,7 @@
     const f = folders().find(x => x.id === id); if (!f) return;
     const parent = f.parent && folders().some(x => x.id === f.parent) ? f.parent : '';
     if (!await confirmDlg('Zmazať zložku?', `Zložka „${f.name}“ sa zmaže. Playlisty a podzložky v nej sa NEZMAŽÚ – presunú sa ${parent ? 'o úroveň vyššie' : 'na hlavnú úroveň'}.`, 'Zmazať zložku')) return;
+    if (S.itemNotes.has('f:' + id)) { S.itemNotes.delete('f:' + id); P.api('item_note_save', { kind: 'f', ref: id, content: '' }).catch(() => {}); }
     S.prefs.folders = folders().filter(x => x.id !== id).map(x => x.parent === id ? Object.assign({}, x, { parent }) : x);
     const m = Object.assign({}, S.prefs.inFolder || {});
     Object.keys(m).forEach(k => { if (m[k] === id) { if (parent) m[k] = parent; else delete m[k]; } });
@@ -2639,7 +2660,8 @@
   async function treeMenu(key) {
     const kind = key[0], id = key.slice(2);
     if (kind === 'f') {
-      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['upload', '⇪ Nahrať sem hudbu'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
+      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['upload', '⇪ Nahrať sem hudbu'], ['note', itemNote(key) ? '📝 Upraviť poznámku' : '📝 Pridať poznámku'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
+      if (r === 'note') { openItemNote(key); return; }
       if (r === 'open') location.hash = '#folder/' + id;
       else if (r === 'play') { const l = folderTracks(id); if (l.length) playList(l.map(t => t.id), 0, (folders().find(x => x.id === id) || {}).name); else P.toast('Zložka je prázdna', 'warning'); }
       else if (r === 'sub') newFolder(id);
@@ -2651,8 +2673,9 @@
       return;
     }
     const name = kind === 'p' ? (S.playlists.find(x => x.id === +id) || {}).name : (smartLists().find(x => x.id === id) || {}).name;
-    const r = await choose(name || 'Playlist', [['open', '📂 Otvoriť'], ['move', '↪ Presunúť do zložky'], ...(folderOf(key) ? [['root', '⤴ Vybrať zo zložky']] : [])]);
-    if (r === 'open') location.hash = kind === 'p' ? '#playlist/' + id : '#smart/' + id;
+    const r = await choose(name || 'Playlist', [['open', '📂 Otvoriť'], ['note', itemNote(key) ? '📝 Upraviť poznámku' : '📝 Pridať poznámku'], ['move', '↪ Presunúť do zložky'], ...(folderOf(key) ? [['root', '⤴ Vybrať zo zložky']] : [])]);
+    if (r === 'note') openItemNote(key);
+    else if (r === 'open') location.hash = kind === 'p' ? '#playlist/' + id : '#smart/' + id;
     else if (r === 'move') moveItem(key);
     else if (r === 'root') { setItemFolder(key, ''); P.toast('Presunuté na hlavnú úroveň'); }
   }
@@ -2803,6 +2826,18 @@
     setActiveNav();
   }
 
+  /** Kde sa zobrazuje panel poznámok (predošlá / aktuálna / nasledujúca skladba) – podľa Nastavení. */
+  const NOTE_LIST_ROUTES = ['folder', 'playlists', 'local', 'albums', 'artists', 'genres', 'search'];
+  function updNoteRoute(searching) {
+    if (searching === undefined) searching = !!($('#search').value.trim() && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name));
+    const w = S.prefs.noteWhere || 'lists';
+    let on;
+    if (w === 'off') on = false;
+    else if (w === 'all') on = route.name !== 'visualizer';
+    else if (w === 'src') on = !!S.src && (location.hash === S.src || (searching && S.src.startsWith('#search:')));
+    else on = searching || DOCK_ROUTES.includes(route.name) || NOTE_LIST_ROUTES.includes(route.name) || !!(S.prefs.an.pin && S.prefs.an.list && route.name !== 'visualizer');
+    $('.main').classList.toggle('note-route', !!on);
+  }
   function render() {
     if (!S.loaded) return;
     const view = $('#view');
@@ -2813,7 +2848,7 @@
     const searching = q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name);
     $('.main').classList.toggle('dock-route', !!searching || DOCK_ROUTES.includes(route.name));
     $('.main').classList.toggle('on-visualizer', route.name === 'visualizer');
-    $('.main').classList.toggle('note-route', !!searching || DOCK_ROUTES.includes(route.name) || !!(S.prefs.an.pin && S.prefs.an.list && route.name !== 'visualizer'));
+    updNoteRoute(!!searching);
     if (window.PlayerAudio) window.PlayerAudio.kick();
     if (document.documentElement.classList.contains('kiosk') && KIOSK_BLOCKED.includes(route.name)) { location.hash = '#library'; return; }
     if (searching) { if (SEL.on) selExit(); renderSearch(view, q); setActiveNav(); updateOfflineBtns(); return; }
@@ -2939,8 +2974,9 @@
           <button class="btn btn-outline-secondary btn-pill" data-action="folder-new" data-id="${esc(id)}"><i class="bi bi-folder-plus"></i> Podzložka</button>
           ${n || folderChildren(id).fs.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
           <a class="btn btn-outline-secondary btn-pill" href="#upload/grp:${esc(id)}" title="Nahrať priečinky ako playlisty do tejto zložky"><i class="bi bi-cloud-arrow-up"></i> Nahrať sem</a>
+          ${itemNoteBtn('f:' + id)}
           <button class="btn btn-outline-secondary btn-pill" data-tree-menu="f:${esc(id)}" aria-label="Možnosti zložky"><i class="bi bi-three-dots"></i></button>` })
-        + (n || folderChildren(id).fs.length ? `<div class="tree tree-page tree-root">${treeHtml(id, 'page')}</div>`
+        + itemNoteBlock('f:' + id) + (n || folderChildren(id).fs.length ? `<div class="tree tree-page tree-root">${treeHtml(id, 'page')}</div>`
           : '<div class="empty"><i class="bi bi-folder2-open"></i><p>Zložka je prázdna. Vytvorte v nej playlist alebo doň presuňte existujúci cez <i class="bi bi-three-dots-vertical"></i> na stránke Playlisty.</p></div>');
       bindTree(view);
     },
@@ -2955,8 +2991,9 @@
           ${sp.sort === 'random' ? `<button class="btn btn-outline-secondary btn-pill" data-action="smart-reshuffle" data-id="${esc(sp.id)}" title="Nový náhodný výber"><i class="bi bi-shuffle"></i></button>` : ''}
           <button class="btn btn-outline-secondary btn-pill" data-action="smart-freeze" data-id="${esc(sp.id)}" title="Uložiť aktuálny výber ako bežný playlist"><i class="bi bi-snow"></i> Uložiť ako playlist</button>
           <button class="btn btn-outline-secondary btn-pill" data-action="pl-move" data-key="s:${esc(sp.id)}" title="Presunúť do zložky"><i class="bi bi-folder-symlink"></i></button>
+          ${itemNoteBtn('s:' + sp.id)}
           <button class="btn btn-outline-danger btn-pill" data-action="smart-delete" data-id="${esc(sp.id)}" aria-label="Zmazať"><i class="bi bi-trash"></i></button>` })
-        + '<div id="list"></div>';
+        + itemNoteBlock('s:' + sp.id) + '<div id="list"></div>';
       trackList($('#list', view), list, { context: sp.name, empty: '<div class="empty"><i class="bi bi-magic"></i><p>Pravidlám zatiaľ nezodpovedá žiadna skladba.</p></div>' });
     },
     playlist(view, id) {
@@ -2970,6 +3007,7 @@
       view.innerHTML = headerHtml({ kicker: 'Playlist', title: pl.name, sub: plCrumbs + summary(list) + (plf ? '</div>' : ''), cover: first ? coverUrl(first) : DEFAULT_COVER,
         actions: (list.length ? playBtns() : '') + `<button class="btn btn-outline-secondary btn-pill" data-action="plf-new" data-id="${pl.id}" title="Nová zložka na skladby v tomto playliste"><i class="bi bi-folder-plus"></i><span class="d-none d-sm-inline"> Zložka</span></button>
           ${list.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
+          ${itemNoteBtn('p:' + pl.id)}
           <div class="dropdown d-inline-block"><button class="btn btn-outline-secondary btn-pill" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots"></i></button>
           <ul class="dropdown-menu shadow"><li><button class="dropdown-item" data-action="pl-rename" data-id="${pl.id}"><i class="bi bi-pencil"></i> Premenovať</button></li>
           <li><button class="dropdown-item" data-action="pl-queue" data-id="${pl.id}"><i class="bi bi-list-ol"></i> Pridať do fronty</button></li>
@@ -2979,7 +3017,7 @@
           <li><button class="dropdown-item" data-action="plf-new" data-id="${pl.id}"><i class="bi bi-folder-plus"></i> Nová zložka pre skladby</button></li>
           <li><button class="dropdown-item" data-action="pl-move" data-key="p:${pl.id}"><i class="bi bi-folder-symlink"></i> Presunúť playlist do zložky</button></li>
           <li><button class="dropdown-item text-danger" data-action="pl-delete" data-id="${pl.id}"><i class="bi bi-trash"></i> Zmazať playlist</button></li></ul></div>` })
-        + '<div id="list"></div>';
+        + itemNoteBlock('p:' + pl.id) + '<div id="list"></div>';
       const ordered = renderPlaylistTree($('#list', view), pl);
       currentList = ordered.map(T).filter(Boolean);
     },
@@ -3321,7 +3359,7 @@
     const prevHtml = S.prefs.noteNext ? noteOf(pv) : '';
     const lyr = t && t.lyrics && S.prefs.lyricsAuto ? lyrCache.get(t.id) : null;
     const lyrHtml = lyr && lyr.lines.length ? lyricsHtml(lyr) : '';
-    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml);
+    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml || (S.prefs.noteList && current() && itemNote(srcItemKey())));
     // poznámky predchádzajúcej, hranej a nasledujúcej skladby sú pod sebou – všetko naraz, prehľadne
     const sec = (k, label, icon, x, html) => {
       if (!x && k !== 'next') return '';
@@ -3333,8 +3371,11 @@
           ${x && html ? `<button type="button" class="btn btn-icon btn-sm note-sec-edit" data-note-edit="${x.id}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button>` : ''}</div>
         <div class="note-sec-body">${bodyHtml}</div></section>`;
     };
-    const notesAny = !!(curHtml || nextHtml || prevHtml);
-    const notesHtml = (S.prefs.noteNext ? sec('prev', 'Predtým', 'bi-skip-start-fill', pv, prevHtml) : '')
+    const lk = S.prefs.noteList ? srcItemKey() : '', listHtml = lk && current() ? itemNote(lk) : '';
+    const notesAny = !!(curHtml || nextHtml || prevHtml || listHtml);
+    const listSec = listHtml ? `<section class="note-sec note-sec-list" data-note-sec="list"><div class="note-sec-head"><span class="note-sec-label"><i class="bi ${lk[0] === 'f' ? 'bi-folder2-open' : 'bi-collection-play'}"></i> ${lk[0] === 'f' ? 'Zložka' : 'Playlist'}</span><span class="note-sec-title text-truncate"><b>${esc(itemName(lk))}</b></span>
+        <button type="button" class="btn btn-icon btn-sm note-sec-edit" data-item-note="${esc(lk)}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button></div><div class="note-sec-body">${listHtml}</div></section>` : '';
+    const notesHtml = listSec + (S.prefs.noteNext ? sec('prev', 'Predtým', 'bi-skip-start-fill', pv, prevHtml) : '')
       + (S.prefs.noteAuto ? sec('cur', 'Teraz', 'bi-play-fill', t, curHtml) : '')
       + (S.prefs.noteNext ? sec('next', 'Nasleduje', 'bi-skip-end-fill', n, nextHtml) : '');
     let tab = NOTE_UI.manual ? NOTE_UI.tab : (notesAny ? 'notes' : 'lyr');
@@ -3559,9 +3600,22 @@
     }
   });
 
+  /** Poznámka k playlistu / zložke – rovnaký editor ako pri skladbách. */
+  function openItemNote(key) {
+    const name = itemName(key); if (!name) return;
+    NOTE.track = null; NOTE.item = key; NOTE.dirty = false;
+    $('#note-title').textContent = name;
+    $('#note-sub').textContent = 'Poznámka k ' + (ITEM_KIND[key[0]] || 'zoznamu');
+    const [list] = groupTracks({ p: 'playlist', f: 'folder', s: 'smart' }[key[0]] + ':' + key.slice(2));
+    const ct = (list || []).find(x => x.cover);
+    $('#note-cover').src = ct ? coverUrl(ct) : DEFAULT_COVER;
+    noteEd.innerHTML = itemNote(key);
+    noteStatus(itemNote(key) ? 'Poznámka k ' + (ITEM_KIND[key[0]] || 'zoznamu') : 'Nová poznámka');
+    bootstrap.Modal.getOrCreateInstance('#modal-notes').show();
+  }
   async function openNotes(t) {
     if (!t) return;
-    NOTE.track = t; NOTE.dirty = false;
+    NOTE.item = ''; NOTE.track = t; NOTE.dirty = false;
     $('#note-title').textContent = t.title;
     $('#note-sub').textContent = [t.artist, t.album].filter(Boolean).join(' · ');
     $('#note-cover').src = coverUrl(t);
@@ -3574,6 +3628,17 @@
     } catch (e) { noteStatus(e.message); }
   }
   async function saveNote() {
+    if (NOTE.item && NOTE.dirty) {
+      clearTimeout(NOTE.timer); NOTE.dirty = false; noteStatus('Ukladám…');
+      const key = NOTE.item, html = noteEd.innerHTML;
+      NOTE.saving = P.api('item_note_save', { kind: key[0], ref: key.slice(2), content: html }).then(r => {
+        const has = r.queued ? !!(noteEd.textContent.trim() || noteEd.querySelector('img')) : r.has;
+        if (has) S.itemNotes.set(key, r.content || html); else S.itemNotes.delete(key);
+        refreshNotes();
+        noteStatus((r.queued ? 'Uložené v zariadení – odošle sa po pripojení · ' : 'Uložené ') + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }));
+      }).catch(e => { NOTE.dirty = true; noteStatus('Chyba: ' + e.message); });
+      return NOTE.saving;
+    }
     if (!NOTE.track || !NOTE.dirty) return NOTE.saving;
     clearTimeout(NOTE.timer);
     NOTE.dirty = false;
@@ -3649,12 +3714,13 @@
     await saveNote();
     bootstrap.Modal.getOrCreateInstance('#modal-notes').hide();
     if (NOTE.track) $$(`.track-row[data-id="${NOTE.track.id}"]`).length && render();
+    if (NOTE.item) { if (['playlist', 'folder', 'smart'].includes(route.name)) render(); renderSidePlaylists(); }
   }
   document.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-action="note-close"], [data-action="note-save-close"], [data-action="note-delete"]');
     if (!a) return;
     if (a.dataset.action === 'note-delete') {
-      if (!window.confirm('Zmazať poznámku k tejto skladbe?')) return;
+      if (!window.confirm(NOTE.item ? 'Zmazať túto poznámku?' : 'Zmazať poznámku k tejto skladbe?')) return;
       noteEd.innerHTML = ''; NOTE.dirty = true;
     }
     closeNotes();
@@ -4463,6 +4529,8 @@
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-lyr" data-pref="lyricsAuto"><label class="form-check-label" for="pf-lyr">Zobrazovať text piesne (pri .lrc sa zvýrazňuje spievaný riadok)</label></div>
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-next" data-pref="noteNext"><label class="form-check-label" for="pf-note-next">Zobraziť dopredu aj poznámku nasledujúcej skladby</label></div>
             <label class="small w-100 mt-1">Prepnúť na poznámku nasledujúcej skladby<select class="form-select form-select-sm" data-pref="noteAhead" data-num><option value="0">Neprepínať automaticky</option><option value="10">10 s pred koncom</option><option value="20">20 s pred koncom</option><option value="30">30 s pred koncom</option><option value="60">1 min pred koncom</option></select></label>
+            <label class="small w-100 mt-2">Kde zobrazovať poznámky (predošlá, aktuálna, nasledujúca)<select class="form-select form-select-sm" data-pref="noteWhere" data-rerender><option value="lists">Vo všetkých zoznamoch (skladby, playlisty, zložky, albumy, hľadanie…)</option><option value="all">Všade – na každej stránke</option><option value="src">Len v zozname, z ktorého hrá hudba</option><option value="off">Nikde (len v celoobrazovkovom prehrávači)</option></select></label>
+            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-note-list" data-pref="noteList"><label class="form-check-label" for="pf-note-list">Zobraziť aj poznámku playlistu / zložky, z ktorej hrá hudba</label></div>
             <label class="small w-100 mt-2">Poradie na stránke Poznámky<select class="form-select form-select-sm" data-pref="noteOrder"><option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="list">Podľa naposledy otvoreného zoznamu</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>
             <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#notes"><i class="bi bi-journal-richtext"></i> Všetky poznámky</a>
           </div></div>
@@ -5270,6 +5338,8 @@
   document.addEventListener('submit', (e) => { if (e.target.matches('form[action$="logout.php"]') && e.target.dataset.ready) leaving = true; }, true);
 
   document.addEventListener('click', async (e) => {
+    const inb = e.target.closest('[data-item-note]');
+    if (inb) { e.preventDefault(); e.stopPropagation(); openItemNote(inb.dataset.itemNote); return; }
     const pg = e.target.closest('[data-play-group]');
     if (pg) {
       e.preventDefault(); e.stopPropagation();
