@@ -49,6 +49,8 @@ page_head('Prehrávač', 'app-page');
         <div class="side-section side-group-head d-flex align-items-center">
           <button type="button" class="side-group-btn" data-side-toggle="pl" title="Playlisty"><i class="bi bi-collection-play side-group-ico"></i><span class="lbl">Playlisty</span><i class="bi bi-chevron-down side-chev"></i></button>
           <span class="side-pl-tools ms-auto"><button class="btn btn-sm btn-link p-0" data-action="folder-new" data-id="" title="Nová zložka"><i class="bi bi-folder-plus"></i></button>
+          <button class="btn btn-sm btn-link p-0 ms-2" data-action="new-smart" title="Nový inteligentný playlist (plní sa sám podľa pravidiel)"><i class="bi bi-magic"></i></button>
+          <a class="btn btn-sm btn-link p-0 ms-2" href="#playlists" title="Všetky playlisty"><i class="bi bi-grid-3x3-gap"></i></a>
           <button class="btn btn-sm btn-link p-0 ms-2" data-action="new-playlist" title="Nový playlist"><i class="bi bi-plus-lg"></i></button></span>
         </div>
         <nav class="nav flex-column side-nav side-playlists side-group-body" id="side-playlists"></nav>
