@@ -215,6 +215,17 @@ try {
             db()->prepare('DELETE FROM ' . t('profiles') . ' WHERE id = ? AND user_id = ?')->execute([(int)($input['id'] ?? 0), $uid]);
             json_out(['ok' => true]);
 
+        case 'notes_all':
+            // všetky poznámky skladieb naraz – aby panel poznámok fungoval aj bez internetu (ukladá ich service worker)
+            session_write_close();
+            $st = db()->prepare('SELECT n.track_id, n.content FROM ' . t('notes') . ' n JOIN ' . t('tracks') . ' t ON t.id = n.track_id WHERE t.user_id = ?');
+            $st->execute([$uid]);
+            $out = [];
+            foreach ($st->fetchAll() as $r) {
+                $out[(int)$r['track_id']] = $r['content'];
+            }
+            json_out(['notes' => (object)$out]);
+
         case 'note_get':
             session_write_close();
             $id = (int)($_GET['id'] ?? 0);

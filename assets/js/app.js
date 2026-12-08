@@ -1312,7 +1312,17 @@
     REC.lastT = t;
     if (REC.still >= 12) { REC.still = 0; REC.okFor = 0; recover('stall'); }
   }, 2000);
+  /** Všetky poznámky skladieb do pamäte (a do offline cache) – panel poznámok potom funguje aj bez internetu. */
+  async function loadAllNotes() {
+    try {
+      const r = await P.api('notes_all');
+      const pend = new Set((OFF.pendingItems ? OFF.pendingItems() : []).filter(x => x.action === 'note_save').map(x => +(x.data || {}).id));
+      Object.entries(r.notes || {}).forEach(([id, html]) => { if (!pend.has(+id)) noteCache.set(+id, html || ''); });
+      renderNote();
+    } catch (e) { /* bez internetu a bez uloženej kópie – načítajú sa po jednej neskôr */ }
+  }
   function onBackOnline() {
+    NOTE_TRIED.clear(); loadAllNotes();
     const w = REC.waitOnline; REC.waitOnline = null;
     if (w && current() && current().id === w.id && (audio.paused || audio.readyState < 3)) { P.toast('Internet je späť – pokračujem', 'success', 2500); playIndex(S.qi, true, w.pos); }
   }
@@ -4265,6 +4275,7 @@
     NOTE.saving = P.api('note_save', { id: t.id, content: noteEd.innerHTML }).then(r => {
       t.note = r.queued ? !!(noteEd.textContent.trim() || noteEd.querySelector('img')) : r.has;
       noteCache.set(t.id, t.note ? (r.content || noteEd.innerHTML) : '');
+      if (!r.queued) { clearTimeout(NOTE.allTimer); NOTE.allTimer = setTimeout(() => P.api('notes_all').catch(() => {}), 3000); } // obnoví offline kópiu
       refreshNotes();
       noteStatus('Uložené ' + new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' }));
     }).catch(e => { NOTE.dirty = true; noteStatus('Chyba: ' + e.message); });
@@ -6316,6 +6327,7 @@
     restoreUploads();
     scheduleAutoSync(4000);
     setTimeout(() => { if (OFF.refreshStale) OFF.refreshStale(S.tracks).catch(() => {}); }, 6000);
+    loadAllNotes();
     setTimeout(() => runTour(false), 1200);
   })();
 })();

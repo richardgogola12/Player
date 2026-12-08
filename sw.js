@@ -1,5 +1,5 @@
 /* Service worker – PWA: celá aplikácia funguje aj bez internetu (shell, dáta knižnice, uložené skladby). */
-const VERSION = 'player-v1.26.0';
+const VERSION = 'player-v1.26.1';
 const MUSIC = 'player-music';   // skladby uložené na offline počúvanie (nemaže sa pri aktualizácii)
 const DATA = 'player-data';     // posledná známa knižnica, poznámky, stránka prehrávača
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
@@ -26,7 +26,7 @@ const STATIC = [
 ].map(p => SCOPE + p);
 const SHELL_KEY = SCOPE + 'index.php';
 /** GET akcie API, ktorých poslednú odpoveď si pamätáme pre offline režim. */
-const CACHED_API = ['state', 'tracks', 'playlists', 'history', 'note_get', 'lyrics_get'];
+const CACHED_API = ['state', 'tracks', 'playlists', 'history', 'note_get', 'lyrics_get', 'notes_all'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then(c => Promise.all(STATIC.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
