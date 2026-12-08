@@ -1,5 +1,5 @@
 /* Service worker – PWA: celá aplikácia funguje aj bez internetu (shell, dáta knižnice, uložené skladby). */
-const VERSION = 'player-v1.26.3';
+const VERSION = 'player-v1.27.0';
 const MUSIC = 'player-music';   // skladby uložené na offline počúvanie (nemaže sa pri aktualizácii)
 const DATA = 'player-data';     // posledná známa knižnica, poznámky, stránka prehrávača
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
@@ -17,6 +17,7 @@ const STATIC = [
   'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2',
   'assets/vendor/bootstrap-icons/fonts/bootstrap-icons.woff',
   'assets/vendor/jsmediatags/jsmediatags.min.js',
+  'assets/vendor/lamejs/lame.min.js',
   'assets/icons/icon.svg',
   'assets/icons/icon-192.png',
   'assets/icons/icon-512.png',

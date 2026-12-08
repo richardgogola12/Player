@@ -369,18 +369,22 @@ page_head('Prehrávač', 'app-page');
 </div>
 
 <div class="modal fade" id="modal-trim" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
-  <div class="modal-dialog modal-dialog-centered modal-xl modal-fullscreen-md-down">
+  <div class="modal-dialog modal-dialog-centered modal-xl modal-fullscreen-lg-down">
     <div class="modal-content">
       <div class="modal-header">
-        <div class="overflow-hidden"><h5 class="modal-title text-truncate"><i class="bi bi-scissors"></i> Orezať skladbu</h5><div class="small text-body-secondary text-truncate" id="trim-sub"></div></div>
+        <div class="overflow-hidden flex-grow-1"><h5 class="modal-title text-truncate"><i class="bi bi-scissors"></i> Úprava skladby</h5><div class="small text-body-secondary text-truncate" id="trim-sub"></div></div>
+        <div class="btn-group me-2" role="group" aria-label="Späť a znova">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="undo" id="trim-undo" title="Späť (Ctrl+Z)" disabled><i class="bi bi-arrow-counterclockwise"></i></button>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="redo" id="trim-redo" title="Znova (Ctrl+Y)" disabled><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Zavrieť"></button>
       </div>
       <div class="modal-body">
         <div class="trim-wave" id="trim-wave">
           <canvas id="trim-cv"></canvas>
           <div class="trim-shade" id="trim-shade-l"></div><div class="trim-shade" id="trim-shade-r"></div>
-          <div class="trim-h" id="trim-h-s" data-h="s" title="Začiatok – potiahnite"><span>[</span></div>
-          <div class="trim-h" id="trim-h-e" data-h="e" title="Koniec – potiahnite"><span>]</span></div>
+          <div class="trim-h" id="trim-h-s" data-h="s" title="Začiatok výberu – potiahnite"><span>[</span></div>
+          <div class="trim-h" id="trim-h-e" data-h="e" title="Koniec výberu – potiahnite"><span>]</span></div>
           <div class="trim-ph" id="trim-ph"></div>
           <div class="trim-msg" id="trim-msg"><div class="spinner-border spinner-border-sm"></div> Načítavam zvukovú stopu…</div>
         </div>
@@ -391,60 +395,99 @@ page_head('Prehrávač', 'app-page');
         </div>
         <div class="trim-transport">
           <button type="button" class="btn btn-primary btn-pill" data-trim="play"><i class="bi bi-play-fill"></i> <span>Prehrať výber</span></button>
-          <button type="button" class="btn btn-outline-secondary btn-pill" data-trim="play-end" title="Prehrať posledné 4 sekundy pred koncom"><i class="bi bi-skip-end"></i> Koniec</button>
+          <button type="button" class="btn btn-outline-secondary btn-pill" data-trim="play-cur" title="Prehrať od kurzora do konca"><i class="bi bi-play"></i> Od kurzora</button>
+          <button type="button" class="btn btn-outline-secondary btn-pill" data-trim="loop" id="trim-loop" aria-pressed="false" title="Prehrávať výber dookola"><i class="bi bi-repeat"></i> Slučka</button>
           <span class="trim-cursor" title="Pozícia kurzora (kliknite do vlny)"><i class="bi bi-cursor-text"></i> <b id="trim-cur">0:00.0</b></span>
           <div class="btn-group ms-auto" role="group" aria-label="Priblíženie">
             <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-out" title="Oddialiť"><i class="bi bi-zoom-out"></i></button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-sel" title="Priblížiť na výber"><i class="bi bi-bounding-box"></i></button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-fit" title="Celá skladba"><i class="bi bi-arrows-angle-expand"></i></button>
             <button type="button" class="btn btn-outline-secondary btn-sm" data-trim="zoom-in" title="Priblížiť okolo kurzora"><i class="bi bi-zoom-in"></i></button>
           </div>
         </div>
         <div class="trim-grid">
           <div class="trim-field">
-            <label class="form-label small mb-1" for="trim-s">Začiatok</label>
+            <label class="form-label small mb-1" for="trim-s">Začiatok výberu</label>
             <div class="input-group input-group-sm">
               <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="s" data-d="-0.1" title="−0,1 s">−</button>
               <input type="text" class="form-control text-center font-monospace" id="trim-s" inputmode="decimal" autocomplete="off">
               <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="s" data-d="0.1" title="+0,1 s">+</button>
-              <button type="button" class="btn btn-outline-secondary" data-trim="set" data-k="s" title="Začiatok na pozíciu kurzora"><i class="bi bi-cursor-text"></i></button>
+              <button type="button" class="btn btn-outline-secondary" data-trim="set" data-k="s" title="Začiatok na kurzor (I)"><i class="bi bi-cursor-text"></i></button>
             </div>
           </div>
           <div class="trim-field">
-            <label class="form-label small mb-1" for="trim-e">Koniec</label>
+            <label class="form-label small mb-1" for="trim-e">Koniec výberu</label>
             <div class="input-group input-group-sm">
               <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="e" data-d="-0.1" title="−0,1 s">−</button>
               <input type="text" class="form-control text-center font-monospace" id="trim-e" inputmode="decimal" autocomplete="off">
               <button type="button" class="btn btn-outline-secondary" data-trim="nudge" data-k="e" data-d="0.1" title="+0,1 s">+</button>
-              <button type="button" class="btn btn-outline-secondary" data-trim="set" data-k="e" title="Koniec na pozíciu kurzora"><i class="bi bi-cursor-text"></i></button>
+              <button type="button" class="btn btn-outline-secondary" data-trim="set" data-k="e" title="Koniec na kurzor (O)"><i class="bi bi-cursor-text"></i></button>
             </div>
           </div>
-          <div class="trim-field trim-field-sm">
-            <label class="form-label small mb-1" for="trim-fi">Zosilnenie na začiatku (s)</label>
-            <input type="number" class="form-control form-control-sm" id="trim-fi" min="0" max="30" step="0.5" value="0">
-          </div>
-          <div class="trim-field trim-field-sm">
-            <label class="form-label small mb-1" for="trim-fo">Stlmenie na konci (s)</label>
-            <input type="number" class="form-control form-control-sm" id="trim-fo" min="0" max="30" step="0.5" value="0">
+          <div class="trim-field trim-info small">
+            <div>Výber: <b id="trim-len">–</b></div>
+            <div>Skladba: <b id="trim-total">–</b></div>
+            <button type="button" class="btn btn-link btn-sm p-0" data-trim="all">Vybrať všetko (A)</button>
           </div>
         </div>
-        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
-          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-trim="silence" title="Nájde ticho na začiatku a na konci skladby"><i class="bi bi-magic"></i> Orezať ticho</button>
-          <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-trim="reset"><i class="bi bi-arrow-counterclockwise"></i> Celá skladba</button>
-          <span class="small text-body-secondary ms-auto">Výsledná dĺžka: <b id="trim-len">–</b></span>
+        <div class="trim-tools">
+          <div class="trim-tool-group"><div class="trim-tool-label">Strih</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="keep" title="Ponechať len výber – zvyšok sa odstráni"><i class="bi bi-crop"></i> Ponechať výber</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="cut" title="Vystrihnúť výber zo skladby (Delete)"><i class="bi bi-scissors"></i> Vystrihnúť výber</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="mute" title="Nahradiť výber tichom"><i class="bi bi-volume-mute"></i> Stíšiť výber</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="silence-in" title="Vložiť ticho na pozíciu kurzora"><i class="bi bi-plus-square"></i> Vložiť ticho</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="trim-silence" title="Odstrániť ticho na začiatku a na konci"><i class="bi bi-magic"></i> Orezať ticho</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="split" title="Rozdeliť skladbu na kurzore na dve nové skladby"><i class="bi bi-layout-split"></i> Rozdeliť na kurzore</button>
+          </div>
+          <div class="trim-tool-group"><div class="trim-tool-label">Hlasitosť</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="gain" title="Zosilniť alebo zoslabiť výber"><i class="bi bi-volume-up"></i> Hlasitosť…</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="normalize" title="Najhlasnejšie miesto výberu na −1 dB"><i class="bi bi-bar-chart-steps"></i> Normalizovať</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="fade-in" title="Postupné zosilnenie počas výberu"><i class="bi bi-graph-up"></i> Zosilnenie (fade in)</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="fade-out" title="Postupné stlmenie počas výberu"><i class="bi bi-graph-down"></i> Stlmenie (fade out)</button>
+          </div>
+          <div class="trim-tool-group"><div class="trim-tool-label">Efekty</div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="speed" title="Zrýchliť alebo spomaliť celú skladbu (mení aj výšku tónu)"><i class="bi bi-speedometer2"></i> Rýchlosť…</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="eq" title="Natrvalo použiť aktuálne nastavenie ekvalizéra"><i class="bi bi-sliders2-vertical"></i> Použiť ekvalizér</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="mono" title="Zlúčiť ľavý a pravý kanál"><i class="bi bi-circle"></i> Mono</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="swap" title="Vymeniť ľavý a pravý kanál"><i class="bi bi-arrow-left-right"></i> Vymeniť kanály</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="reverse" title="Prehrať výber odzadu"><i class="bi bi-skip-backward"></i> Odzadu</button>
+          </div>
         </div>
+        <details class="trim-soft mt-2" id="trim-soft">
+          <summary class="small fw-semibold">Orezanie bez úpravy súboru</summary>
+          <div class="small text-body-secondary my-1" id="trim-soft-help">Súbor ostane celý, prehrávač len začne na začiatku výberu a skončí na jeho konci. Dá sa kedykoľvek zrušiť a funguje aj offline.</div>
+          <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-3"><label class="form-label small mb-1" for="trim-fi">Zosilnenie na začiatku (s)</label><input type="number" class="form-control form-control-sm" id="trim-fi" min="0" max="30" step="0.5" value="0"></div>
+            <div class="col-6 col-md-3"><label class="form-label small mb-1" for="trim-fo">Stlmenie na konci (s)</label><input type="number" class="form-control form-control-sm" id="trim-fo" min="0" max="30" step="0.5" value="0"></div>
+            <div class="col-12 col-md-6 d-flex gap-2 flex-wrap">
+              <button type="button" class="btn btn-sm btn-primary" data-trim="save" id="trim-save"><i class="bi bi-check2"></i> Uložiť orezanie</button>
+              <button type="button" class="btn btn-sm btn-outline-danger" data-trim="clear" id="trim-clear" hidden><i class="bi bi-x-circle"></i> Zrušiť orezanie</button>
+            </div>
+          </div>
+        </details>
         <div class="small text-body-secondary mt-2" id="trim-help"></div>
       </div>
       <div class="modal-footer justify-content-between">
-        <button type="button" class="btn btn-outline-danger" data-trim="clear" id="trim-clear" hidden><i class="bi bi-x-circle"></i> Zrušiť orezanie</button>
+        <div class="d-flex align-items-center gap-2 small">
+          <label for="trim-kbps" class="text-body-secondary">Kvalita MP3</label>
+          <select class="form-select form-select-sm w-auto" id="trim-kbps" data-native><option value="128">128 kb/s</option><option value="192">192 kb/s</option><option value="256">256 kb/s</option><option value="320">320 kb/s</option></select>
+          <span class="text-warning" id="trim-dirty" hidden><i class="bi bi-pencil-fill"></i> Neuložené úpravy</span>
+        </div>
         <div class="d-flex flex-wrap gap-2 ms-auto">
+          <div class="dropdown">
+            <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown"><i class="bi bi-download"></i> Stiahnuť</button>
+            <ul class="dropdown-menu dropdown-menu-end shadow">
+              <li><button type="button" class="dropdown-item" data-trim="dl" data-fmt="mp3"><i class="bi bi-file-earmark-music"></i> MP3</button></li>
+              <li><button type="button" class="dropdown-item" data-trim="dl" data-fmt="wav"><i class="bi bi-file-earmark-binary"></i> WAV (bez straty kvality)</button></li>
+            </ul>
+          </div>
           <div class="dropdown" id="trim-cut-wrap">
-            <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" id="trim-cut-btn"><i class="bi bi-scissors"></i> Vystrihnúť do súboru</button>
+            <button type="button" class="btn btn-primary dropdown-toggle" data-bs-toggle="dropdown" id="trim-cut-btn"><i class="bi bi-floppy"></i> Uložiť do knižnice</button>
             <ul class="dropdown-menu dropdown-menu-end shadow">
               <li><button type="button" class="dropdown-item" data-trim="cut" data-mode="replace"><i class="bi bi-file-earmark-break"></i> Nahradiť pôvodný súbor</button></li>
               <li><button type="button" class="dropdown-item" data-trim="cut" data-mode="copy"><i class="bi bi-files"></i> Uložiť ako novú skladbu</button></li>
             </ul>
           </div>
-          <button type="button" class="btn btn-primary" data-trim="save"><i class="bi bi-check2"></i> Uložiť orezanie</button>
         </div>
       </div>
     </div>

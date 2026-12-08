@@ -319,7 +319,7 @@ try {
             // strih spravený v prehliadači – hotový MP3 súbor
             need_post($method);
             $mode = ($input['mode'] ?? '') === 'copy' ? 'copy' : 'replace';
-            json_out(['track' => track_trim_upload($uid, (int)($input['id'] ?? 0), $_FILES['file'] ?? null, (float)($input['duration'] ?? 0), $mode), 'mode' => $mode]);
+            json_out(['track' => track_trim_upload($uid, (int)($input['id'] ?? 0), $_FILES['file'] ?? null, (float)($input['duration'] ?? 0), $mode, mb_substr(trim((string)($input['title'] ?? '')), 0, 255)), 'mode' => $mode]);
 
         // ----- zdieľanie odkazom -----
         case 'share_create':

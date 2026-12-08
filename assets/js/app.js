@@ -334,7 +334,7 @@
     }
     if (S.queue[i] !== S.queue[S.qi]) S.afterThis = '';
     if (S.queue[i] !== REC.trackId) { REC.tries = 0; REC.trackId = S.queue[i]; REC.okFor = 0; }
-    REC.still = 0; REC.waitOnline = null;
+    REC.still = 0; REC.waitOnline = null; TS.net = false;
     S.qi = i;
     const t = current();
     if (!t) return;
@@ -921,12 +921,13 @@
   }
 
   // ------------------------------------------------------------------ jasný stav prehrávača v hornej lište
-  const TS = { waiting: false, error: false, sec: -1 };
+  const TS = { waiting: false, error: false, sec: -1, net: false };
   function topState() {
     const box = $('#top-state'); if (!box) return;
     const t = current();
     let st, label;
     if (!t) { st = 'stop'; label = 'Zastavené'; }
+    else if (TS.net) { st = 'wait'; label = 'Čaká na internet'; }
     else if (TS.error) { st = 'err'; label = 'Chyba'; }
     else if (!audio.paused && (TS.waiting || audio.readyState < 3)) { st = 'load'; label = 'Načítava'; }
     else if (!audio.paused) { st = 'play'; label = 'Hrá'; }
@@ -948,8 +949,17 @@
     box.title = t ? `${label}: ${title}${S.context ? ' (z: ' + S.context + ')' : ''}` : 'Nič nehrá';
   }
   ['play', 'pause', 'ended', 'loadstart', 'emptied', 'seeked', 'loadedmetadata'].forEach(ev => audio.addEventListener(ev, () => { if (ev === 'loadstart') TS.error = false; topState(); }));
-  audio.addEventListener('waiting', () => { TS.waiting = true; topState(); });
-  audio.addEventListener('playing', () => { TS.waiting = false; TS.error = false; topState(); });
+  audio.addEventListener('waiting', () => {
+    TS.waiting = true; topState();
+    // výpadok siete: nečakať na strážcu (12 s) – po 4 s bez dát overiť pripojenie
+    const t = current(); clearTimeout(TS.netTimer);
+    if (!t || playableOffline(t.id)) return;
+    TS.netTimer = setTimeout(async () => {
+      if (current() !== t || audio.paused || audio.readyState >= 3 || CAST.on) return;
+      if (!(await OFF.probe())) recover('net');
+    }, 4000);
+  });
+  audio.addEventListener('playing', () => { TS.waiting = false; TS.error = false; TS.net = false; clearTimeout(TS.netTimer); topState(); });
   audio.addEventListener('canplay', () => { TS.waiting = false; topState(); });
   audio.addEventListener('error', () => { if (audio.getAttribute('src')) { TS.error = true; topState(); } });
   audio.addEventListener('timeupdate', () => { const s0 = Math.floor(audio.currentTime); if (s0 !== TS.sec) { TS.sec = s0; topState(); } });
@@ -1292,7 +1302,12 @@
       if (!on) {
         let j = S.qi + 1; while (j < S.queue.length && !playableOffline(S.queue[j])) j++;
         if (j < S.queue.length) { P.toast('Bez internetu – pokračujem skladbou uloženou v zariadení', 'warning', 5000); playIndex(j); }
-        else { REC.waitOnline = { id: t.id, pos }; P.toast('Vypadol internet. Prehrávanie bude pokračovať hneď po pripojení.', 'warning', 6000); }
+        else {
+          if (!REC.waitOnline || REC.waitOnline.id !== t.id) P.toast('Vypadol internet. Prehrávanie bude pokračovať hneď po pripojení.', 'warning', 6000);
+          REC.waitOnline = { id: t.id, pos };
+          // pozastaviť (zámerne), aby strážca neopakoval obnovu a stav bol jasný; po pripojení sa pokračuje samo
+          TS.net = true; if (!audio.paused) audio.pause(); topState();
+        }
         return;
       }
       if (REC.tries >= 3) {
@@ -1326,7 +1341,7 @@
   }
   function onBackOnline() {
     NOTE_TRIED.clear(); loadAllNotes();
-    const w = REC.waitOnline; REC.waitOnline = null;
+    const w = REC.waitOnline; REC.waitOnline = null; if (TS.net) { TS.net = false; topState(); }
     if (w && current() && current().id === w.id && (audio.paused || audio.readyState < 3)) { P.toast('Internet je späť – pokračujem', 'success', 2500); playIndex(S.qi, true, w.pos); }
   }
 
@@ -2092,7 +2107,7 @@
       ...(ctxTrack.note ? [['note-view', 'bi-journal-text', 'Zobraziť poznámku']] : []),
       ['notes', 'bi-journal-richtext', ctxTrack.note ? 'Upraviť poznámky' : 'Pridať poznámky'],
       ['lyrics', 'bi-music-note-list', ctxTrack.lyrics ? 'Upraviť text piesne' : 'Pridať text piesne'],
-      ['trim', 'bi-scissors', ctxTrack.trim ? 'Upraviť orezanie' : 'Orezať skladbu'],
+      ['trim', 'bi-scissors', ctxTrack.trim ? 'Upraviť / orezať skladbu (orezaná)' : 'Upraviť / orezať skladbu'],
       ['offline', OFF.has(ctxTrack.id) ? 'bi-cloud-minus' : 'bi-cloud-arrow-down', OFF.has(ctxTrack.id) ? 'Odstrániť z offline' : 'Uložiť offline'],
       ['edit', 'bi-pencil', 'Upraviť údaje'],
       ['cover', 'bi-image', 'Nájsť obal'],
@@ -3692,84 +3707,120 @@
   });
   audio.addEventListener('timeupdate', noteAheadCheck);
 
-  // ------------------------------------------------------------------ editor: orezanie skladby
+  // ------------------------------------------------------------------ editor: úprava skladby (v prehliadači)
   /**
-   * Vlna skladby so značkami začiatku a konca. Uložiť sa dá:
-   *  - nedeštruktívne (súbor ostane, prehrávač len preskočí začiatok a skončí skôr) – funguje všade aj offline,
-   *  - ako skutočný strih: cez ffmpeg na serveri, alebo (bez ffmpeg) v prehliadači – vznikne MP3 a nahrá sa na server.
+   * Skladba sa dekóduje do pamäte a všetky úpravy (strih, hlasitosť, efekty) sa robia priamo v prehliadači – server
+   * nepotrebuje ffmpeg. Výsledok sa zakóduje do MP3 (lamejs) a nahrá ako náhrada súboru alebo nová skladba, prípadne stiahne.
+   * Kým nie je nič upravené, dá sa uložiť aj „orezanie bez úpravy súboru“ (prehrávač len preskočí začiatok a koniec).
    */
-  const TRIM = { t: null, dur: 0, peaksBuf: null, rate: 8000, s: 0, e: 0, fi: 0, fo: 0, cur: 0, v0: 0, v1: 0, drag: null,
-    el: null, ac: null, gain: null, playing: false, raf: 0, playEnd: 0, busy: false, token: 0 };
+  const ED_RATE = 44100, ED_UNDO = 8;
+  const TRIM = { t: null, buf: null, peaks: null, pps: 200, dur: 0, s: 0, e: 0, fi: 0, fo: 0, cur: 0, v0: 0, v1: 0, drag: null,
+    undo: [], redo: [], ac: null, src: null, gain: null, playing: false, loop: false, raf: 0, t0: 0, from: 0, to: 0, busy: false, token: 0 };
   const trimModal = () => bootstrap.Modal.getOrCreateInstance('#modal-trim');
   const fmtTrim = (x) => { x = Math.max(0, x || 0); const m = Math.floor(x / 60), s = x - m * 60; return m + ':' + s.toFixed(1).padStart(4, '0'); };
+  const edited = () => TRIM.undo.length > 0;
   function parseTrim(v) {
     v = String(v || '').trim().replace(',', '.'); if (!v) return NaN;
     const p = v.split(':').map(Number); if (p.some(isNaN)) return NaN;
     return p.reduce((a, b) => a * 60 + b, 0);
   }
+  const KBPS_KEY = 'player.trimKbps';
   async function openTrim(t) {
     if (!t || t.id < 0) return;
-    if (!isOn() && !OFF.has(t.id)) { P.toast('Bez internetu sa dá orezať len skladba uložená offline.', 'warning'); return; }
+    if (!isOn() && !OFF.has(t.id)) { P.toast('Bez internetu sa dá upraviť len skladba uložená offline.', 'warning'); return; }
     const my = ++TRIM.token;
     trimStop();
-    Object.assign(TRIM, { t, dur: t.duration || 0, peaksBuf: null, cur: 0, drag: null });
+    Object.assign(TRIM, { t, buf: null, peaks: null, dur: t.duration || 0, cur: 0, drag: null, undo: [], redo: [] });
     const tr = t.trim;
     TRIM.s = tr ? tr.s : 0; TRIM.e = tr && tr.e ? tr.e : TRIM.dur; TRIM.fi = tr ? tr.fi : 0; TRIM.fo = tr ? tr.fo : 0;
     TRIM.v0 = 0; TRIM.v1 = TRIM.dur || 1;
     $('#trim-sub').textContent = [t.title, t.artist].filter(Boolean).join(' · ');
     $('#trim-clear').hidden = !tr;
+    $('#trim-soft').open = !!tr;
+    $('#trim-kbps').value = (() => { try { return localStorage.getItem(KBPS_KEY) || ''; } catch (e) { return ''; } })() || String(defaultKbps(t));
     $('#trim-msg').hidden = false;
     $('#trim-msg').innerHTML = '<div class="spinner-border spinner-border-sm"></div> Načítavam zvukovú stopu…';
-    $('#trim-help').innerHTML = '<b>Uložiť orezanie</b> – súbor ostane celý, prehrávač len preskočí začiatok a skončí skôr (dá sa kedykoľvek zrušiť). '
-      + '<b>Vystrihnúť do súboru</b> – natrvalo skráti súbor ' + (S.ffmpeg ? 'na serveri (ffmpeg).' : 'priamo v prehliadači (výsledok je MP3) a nahrá ho na server.');
+    $('#trim-help').innerHTML = 'Kliknutím do vlny nastavíte kurzor, ťahaním značiek [ ] výber. Úpravy sa robia v prehliadači a ukážu sa hneď – uložia sa až tlačidlom <b>Uložiť do knižnice</b> (výsledok je MP3). '
+      + 'Klávesy: <kbd>medzerník</kbd> prehrať, <kbd>I</kbd>/<kbd>O</kbd> začiatok/koniec výberu, <kbd>A</kbd> všetko, <kbd>Delete</kbd> vystrihnúť, <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> späť/znova.';
     trimModal().show();
-    trimSync();
+    trimUi();
     try {
-      const buf = await (await fetch(streamUrl(t), { credentials: 'same-origin' })).arrayBuffer();
+      const raw = await (await fetch(streamUrl(t), { credentials: 'same-origin' })).arrayBuffer();
       if (my !== TRIM.token) return;
-      const audioBuf = await decodeAt(buf, TRIM.rate);
+      $('#trim-msg').innerHTML = '<div class="spinner-border spinner-border-sm"></div> Dekódujem…';
+      const ab = await decodeAtCh(raw, ED_RATE);
       if (my !== TRIM.token) return;
-      const n = audioBuf.length, ch = audioBuf.numberOfChannels, mono = new Float32Array(n);
-      for (let c = 0; c < ch; c++) { const d = audioBuf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ch; }
-      TRIM.peaksBuf = mono; TRIM.rate = audioBuf.sampleRate;
-      const realDur = n / audioBuf.sampleRate;
-      if (!TRIM.dur || Math.abs(realDur - TRIM.dur) > 0.5) { if (TRIM.e >= TRIM.dur - 0.05) TRIM.e = realDur; TRIM.dur = realDur; }
-      TRIM.v1 = TRIM.dur;
+      setBuf(ab, true);
+      if (!tr || !tr.e) TRIM.e = TRIM.dur;
       $('#trim-msg').hidden = true;
+      if (TRIM.dur > 20 * 60) P.toast('Dlhá nahrávka – úpravy môžu chvíľu trvať.', 'warning', 5000);
     } catch (e) {
       if (my !== TRIM.token) return;
-      $('#trim-msg').innerHTML = '<i class="bi bi-exclamation-triangle"></i> Vlnu sa nepodarilo načítať – časy môžete zadať ručne.';
+      $('#trim-msg').innerHTML = '<i class="bi bi-exclamation-triangle"></i> Zvukovú stopu sa nepodarilo načítať (' + esc(e.message || 'formát') + '). Orezanie bez úpravy súboru sa dá nastaviť ručne.';
     }
-    trimSync();
+    trimUi();
   }
-  /** Dekódovanie v nízkej kvalite stačí na vykreslenie vlny a hľadanie ticha (šetrí pamäť). */
-  async function decodeAt(buf, rate) {
+  function defaultKbps(t) {
+    if (['flac', 'wav', 'aiff', 'ape', 'alac'].includes(t.format)) return 320;
+    const k = Math.round((t.size * 8 / 1000) / Math.max(1, t.duration) / 64) * 64;
+    return [128, 192, 256, 320].reduce((a, b) => Math.abs(b - k) < Math.abs(a - k) ? b : a, 192);
+  }
+  async function decodeAtCh(buf, rate) {
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    try { if (OAC) return await new OAC(1, 1, rate).decodeAudioData(buf.slice(0)); } catch (e) { /* skúsime bežný kontext */ }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    const ac = new AC();
+    try { if (OAC) return await new OAC(2, 1, rate).decodeAudioData(buf.slice(0)); } catch (e) { /* skúsime bežný kontext */ }
+    const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC();
     try { return await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); } finally { ac.close && ac.close(); }
+  }
+  function mkBuf(len, ch, rate) {
+    len = Math.max(1, Math.round(len));
+    try { return new AudioBuffer({ length: len, numberOfChannels: ch, sampleRate: rate }); } catch (e) { /* starší Safari */ }
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    return new OAC(ch, 1, rate).createBuffer(ch, len, rate);
+  }
+  /** Nová pracovná stopa: prepočíta vlnu (špičky ~200 bodov za sekundu) a dĺžku. */
+  function setBuf(ab, first) {
+    TRIM.buf = ab; TRIM.dur = ab.length / ab.sampleRate;
+    const step = Math.max(1, Math.floor(ab.sampleRate / TRIM.pps)), n = Math.ceil(ab.length / step), pk = new Float32Array(n);
+    for (let c = 0; c < ab.numberOfChannels; c++) {
+      const d = ab.getChannelData(c);
+      for (let i = 0; i < n; i++) { let m = pk[i]; const a = i * step, b = Math.min(d.length, a + step); for (let k = a; k < b; k += 2) { const v = d[k] < 0 ? -d[k] : d[k]; if (v > m) m = v; } pk[i] = m; }
+    }
+    TRIM.peaks = pk; TRIM.peakStep = step / ab.sampleRate;
+    if (first) { TRIM.v0 = 0; TRIM.v1 = TRIM.dur; }
+    else { const span = Math.min(TRIM.dur, TRIM.v1 - TRIM.v0); TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.v0)); TRIM.v1 = TRIM.v0 + span; }
   }
   function trimClamp() {
     const D = TRIM.dur || Math.max(TRIM.e, TRIM.s + 1);
-    TRIM.s = Math.max(0, Math.min(TRIM.s, D - 0.5));
-    TRIM.e = Math.max(TRIM.s + 0.5, Math.min(TRIM.e || D, D));
+    TRIM.s = Math.max(0, Math.min(TRIM.s, D - 0.05));
+    TRIM.e = Math.max(TRIM.s + 0.05, Math.min(TRIM.e || D, D));
     const half = (TRIM.e - TRIM.s) / 2;
     TRIM.fi = Math.max(0, Math.min(+TRIM.fi || 0, 30, half));
     TRIM.fo = Math.max(0, Math.min(+TRIM.fo || 0, 30, half));
     TRIM.cur = Math.max(0, Math.min(TRIM.cur, D));
   }
-  function trimSync(skipInputs) {
+  function trimUi(skipInputs) {
     trimClamp();
     if (skipInputs !== 's') $('#trim-s').value = fmtTrim(TRIM.s);
     if (skipInputs !== 'e') $('#trim-e').value = fmtTrim(TRIM.e);
     if (skipInputs !== 'f') { $('#trim-fi').value = TRIM.fi; $('#trim-fo').value = TRIM.fo; }
-    $('#trim-len').textContent = fmtTrim(TRIM.e - TRIM.s) + (TRIM.dur ? ` z ${fmtTrim(TRIM.dur)}` : '');
+    $('#trim-len').textContent = fmtTrim(TRIM.e - TRIM.s);
+    $('#trim-total').textContent = fmtTrim(TRIM.dur) + (edited() && TRIM.t && TRIM.t.duration ? ` (pôvodne ${fmtTrim(TRIM.t.duration)})` : '');
     $('#trim-cur').textContent = fmtTrim(TRIM.cur);
     const zoomed = TRIM.dur && (TRIM.v1 - TRIM.v0) < TRIM.dur - 0.01;
     $('#trim-scroll').hidden = !zoomed;
     if (zoomed) $('#trim-scroll').value = Math.round(TRIM.v0 / Math.max(0.001, TRIM.dur - (TRIM.v1 - TRIM.v0)) * 1000);
     $('#trim-view-a').textContent = fmtTime(TRIM.v0); $('#trim-view-b').textContent = fmtTime(TRIM.v1);
+    $('#trim-undo').disabled = !TRIM.undo.length; $('#trim-redo').disabled = !TRIM.redo.length;
+    $('#trim-dirty').hidden = !edited();
+    const ready = !!TRIM.buf && !TRIM.busy;
+    $$('#modal-trim [data-op], #modal-trim [data-trim="dl"], #trim-cut-btn').forEach(b => { b.disabled = !ready; });
+    // mono nahrávka – zlúčenie a výmena kanálov nemajú zmysel
+    if (ready && TRIM.buf.numberOfChannels < 2) $$('#modal-trim [data-op="mono"], #modal-trim [data-op="swap"]').forEach(b => { b.disabled = true; });
+    // orezanie bez úpravy súboru platí len pre pôvodný súbor
+    $('#trim-save').disabled = edited() || TRIM.busy;
+    $('#trim-soft-help').innerHTML = edited() ? '<span class="text-warning">Skladba je upravená – uložte ju tlačidlom „Uložiť do knižnice“, alebo vráťte úpravy (Späť).</span>'
+      : 'Súbor ostane celý, prehrávač len začne na začiatku výberu a skončí na jeho konci. Dá sa kedykoľvek zrušiť a funguje aj offline.';
+    $('#trim-loop').classList.toggle('active', TRIM.loop); $('#trim-loop').setAttribute('aria-pressed', TRIM.loop);
     trimDraw();
   }
   const trimX = (tm, w) => (tm - TRIM.v0) / Math.max(0.001, TRIM.v1 - TRIM.v0) * w;
@@ -3782,34 +3833,33 @@
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    const cs = getComputedStyle(document.documentElement);
-    const accent = cs.getPropertyValue('--pl-accent').trim() || '#7c5cff';
-    const mid = h / 2;
-    const data = TRIM.peaksBuf;
-    if (data) {
-      const r = TRIM.rate, span = TRIM.v1 - TRIM.v0;
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--pl-accent').trim() || '#7c5cff';
+    const mid = h / 2, pk = TRIM.peaks;
+    const soft = !edited();
+    if (pk) {
+      const span = TRIM.v1 - TRIM.v0, ps = TRIM.peakStep;
       for (let x = 0; x < w; x++) {
         const t0 = TRIM.v0 + span * x / w, t1 = TRIM.v0 + span * (x + 1) / w;
-        let a = Math.floor(t0 * r), b = Math.min(data.length, Math.max(a + 1, Math.floor(t1 * r)));
-        let mx = 0; const step = Math.max(1, Math.floor((b - a) / 200));
-        for (let i = a; i < b; i += step) { const v = Math.abs(data[i]); if (v > mx) mx = v; }
+        const a = Math.floor(t0 / ps), b = Math.min(pk.length, Math.max(a + 1, Math.ceil(t1 / ps)));
+        let mx = 0; for (let i = a; i < b; i++) if (pk[i] > mx) mx = pk[i];
         const inSel = t1 > TRIM.s && t0 < TRIM.e;
         let env = 1;
-        if (inSel && TRIM.fi > 0 && t0 < TRIM.s + TRIM.fi) env = Math.max(0, (t0 - TRIM.s) / TRIM.fi);
-        if (inSel && TRIM.fo > 0 && t0 > TRIM.e - TRIM.fo) env = Math.min(env, Math.max(0, (TRIM.e - t0) / TRIM.fo));
+        if (soft && inSel && TRIM.fi > 0 && t0 < TRIM.s + TRIM.fi) env = Math.max(0, (t0 - TRIM.s) / TRIM.fi);
+        if (soft && inSel && TRIM.fo > 0 && t0 > TRIM.e - TRIM.fo) env = Math.min(env, Math.max(0, (TRIM.e - t0) / TRIM.fo));
         const hh = Math.max(1, Math.min(1, mx) * (mid - 4));
         g.fillStyle = inSel ? accent : 'rgba(128,128,128,.45)';
         g.globalAlpha = inSel ? 0.35 + 0.65 * env : 1;
         g.fillRect(x, mid - hh, 1, hh * 2);
       }
       g.globalAlpha = 1;
-    } else {
-      g.fillStyle = 'rgba(128,128,128,.35)'; g.fillRect(0, mid - 1, w, 2);
+      // značky ±1 = plná hlasitosť (pomoc pri normalizácii / hlasitosti)
+      g.fillStyle = 'rgba(128,128,128,.25)'; g.fillRect(0, 4, w, 1); g.fillRect(0, h - 5, w, 1);
+    } else { g.fillStyle = 'rgba(128,128,128,.35)'; g.fillRect(0, mid - 1, w, 2); }
+    if (soft && (TRIM.fi || TRIM.fo)) {
+      g.strokeStyle = accent; g.lineWidth = 1.5; g.beginPath();
+      g.moveTo(trimX(TRIM.s, w), h - 2); g.lineTo(trimX(TRIM.s + TRIM.fi, w), 2); g.lineTo(trimX(TRIM.e - TRIM.fo, w), 2); g.lineTo(trimX(TRIM.e, w), h - 2); g.stroke();
     }
-    // prechody ako čiary obálky
-    g.strokeStyle = accent; g.lineWidth = 1.5; g.beginPath();
     const xs = trimX(TRIM.s, w), xe = trimX(TRIM.e, w);
-    g.moveTo(xs, h - 2); g.lineTo(trimX(TRIM.s + TRIM.fi, w), 2); g.lineTo(trimX(TRIM.e - TRIM.fo, w), 2); g.lineTo(xe, h - 2); g.stroke();
     const pos = (el, x) => { el.style.left = x + 'px'; el.hidden = x < -20 || x > w + 20; };
     pos($('#trim-h-s'), xs); pos($('#trim-h-e'), xe);
     $('#trim-shade-l').style.width = Math.max(0, Math.min(w, xs)) + 'px';
@@ -3822,15 +3872,14 @@
   }
   $('#trim-wave').addEventListener('pointerdown', (e) => {
     if (!TRIM.t) return;
-    const h = e.target.closest('[data-h]');
-    const r = $('#trim-wave').getBoundingClientRect();
+    const h = e.target.closest('[data-h]'), r = $('#trim-wave').getBoundingClientRect();
     let which = h ? h.dataset.h : null;
     if (!which) {
-      // blízko značky (aj na dotyk) = ťahanie značky, inak presun kurzora
       const xs = trimX(TRIM.s, r.width), xe = trimX(TRIM.e, r.width), x = e.clientX - r.left, tol = e.pointerType === 'touch' ? 22 : 10;
       if (Math.abs(x - xs) <= tol && Math.abs(x - xs) <= Math.abs(x - xe)) which = 's'; else if (Math.abs(x - xe) <= tol) which = 'e';
     }
-    TRIM.drag = which || 'cur';
+    // Shift + ťahanie = nový výber
+    TRIM.drag = which || (e.shiftKey ? 'sel' : 'cur'); TRIM.dragFrom = trimTimeAt(e.clientX);
     $('#trim-wave').setPointerCapture(e.pointerId);
     trimMove(e);
     e.preventDefault();
@@ -3838,10 +3887,11 @@
   function trimMove(e) {
     if (!TRIM.drag) return;
     const tm = Math.max(0, Math.min(TRIM.dur || 1e9, trimTimeAt(e.clientX)));
-    if (TRIM.drag === 's') TRIM.s = Math.min(tm, TRIM.e - 0.5);
-    else if (TRIM.drag === 'e') TRIM.e = Math.max(tm, TRIM.s + 0.5);
-    else { TRIM.cur = tm; if (TRIM.playing) trimPlay(TRIM.cur); }
-    trimSync();
+    if (TRIM.drag === 's') TRIM.s = Math.min(tm, TRIM.e - 0.05);
+    else if (TRIM.drag === 'e') TRIM.e = Math.max(tm, TRIM.s + 0.05);
+    else if (TRIM.drag === 'sel') { TRIM.s = Math.min(TRIM.dragFrom, tm); TRIM.e = Math.max(TRIM.dragFrom, tm, TRIM.s + 0.05); }
+    else { TRIM.cur = tm; if (TRIM.playing) trimPlay(TRIM.cur, TRIM.to > TRIM.cur ? TRIM.to : TRIM.dur); }
+    trimUi();
   }
   $('#trim-wave').addEventListener('pointermove', trimMove);
   ['pointerup', 'pointercancel'].forEach(ev => $('#trim-wave').addEventListener(ev, () => { TRIM.drag = null; }));
@@ -3853,110 +3903,210 @@
   }, { passive: false });
   function trimZoom(k, at) {
     const D = TRIM.dur; if (!D) return;
-    if (k === 0) { TRIM.v0 = 0; TRIM.v1 = D; trimSync(); return; }
-    const span = Math.max(2, Math.min(D, (TRIM.v1 - TRIM.v0) / k));
+    if (k === 0) { TRIM.v0 = 0; TRIM.v1 = D; trimUi(); return; }
+    const span = Math.max(0.5, Math.min(D, (TRIM.v1 - TRIM.v0) / k));
     const c = at ?? TRIM.cur;
     TRIM.v0 = Math.max(0, Math.min(D - span, c - span / 2)); TRIM.v1 = TRIM.v0 + span;
-    trimSync();
+    trimUi();
   }
   function trimPan(d) {
     const span = TRIM.v1 - TRIM.v0;
-    TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.v0 + d)); TRIM.v1 = TRIM.v0 + span; trimSync();
+    TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.v0 + d)); TRIM.v1 = TRIM.v0 + span; trimUi();
   }
   $('#trim-scroll').addEventListener('input', (e) => {
     const span = TRIM.v1 - TRIM.v0;
-    TRIM.v0 = (TRIM.dur - span) * (+e.target.value / 1000); TRIM.v1 = TRIM.v0 + span; trimSync();
+    TRIM.v0 = (TRIM.dur - span) * (+e.target.value / 1000); TRIM.v1 = TRIM.v0 + span; trimUi();
   });
-  ['s', 'e'].forEach(k => $('#trim-' + k).addEventListener('change', (e) => {
-    const v = parseTrim(e.target.value);
-    if (!isNaN(v)) TRIM[k] = v;
-    trimSync();
-  }));
-  ['fi', 'fo'].forEach(k => $('#trim-' + k).addEventListener('input', (e) => { TRIM[k] = Math.max(0, +e.target.value || 0); trimSync('f'); }));
+  ['s', 'e'].forEach(k => $('#trim-' + k).addEventListener('change', (e) => { const v = parseTrim(e.target.value); if (!isNaN(v)) TRIM[k] = v; trimUi(); }));
+  ['fi', 'fo'].forEach(k => $('#trim-' + k).addEventListener('input', (e) => { TRIM[k] = Math.max(0, +e.target.value || 0); trimUi('f'); }));
+  $('#trim-kbps').addEventListener('change', (e) => { try { localStorage.setItem(KBPS_KEY, e.target.value); } catch (er) { /* ignore */ } });
   window.addEventListener('resize', () => { if (TRIM.t && $('#modal-trim').classList.contains('show')) trimDraw(); });
   $('#modal-trim').addEventListener('shown.bs.modal', () => trimDraw());
-  $('#modal-trim').addEventListener('hidden.bs.modal', () => { trimStop(); TRIM.token++; TRIM.peaksBuf = null; TRIM.t = null; });
+  $('#modal-trim').addEventListener('hide.bs.modal', (e) => {
+    if (edited() && !TRIM.closing) {
+      e.preventDefault();
+      confirmDlg('Zahodiť úpravy?', 'Skladba má neuložené úpravy. Po zatvorení sa stratia.', 'Zahodiť').then(ok => { if (ok) { TRIM.closing = true; trimModal().hide(); } });
+    }
+  });
+  $('#modal-trim').addEventListener('hidden.bs.modal', () => { trimStop(); TRIM.token++; TRIM.buf = null; TRIM.peaks = null; TRIM.undo = []; TRIM.redo = []; TRIM.t = null; TRIM.closing = false; });
 
-  // náhľad: vlastný prvok audio + zosilnenie / stlmenie cez Web Audio
+  // ---------- náhľad (prehráva pracovnú stopu, teda aj s úpravami)
   function trimStop() {
     TRIM.playing = false; cancelAnimationFrame(TRIM.raf);
-    if (TRIM.el) { TRIM.el.pause(); }
+    if (TRIM.src) { try { TRIM.src.onended = null; TRIM.src.stop(); } catch (e) { /* ignore */ } TRIM.src = null; }
     const b = $('#modal-trim [data-trim="play"]');
     if (b) b.innerHTML = '<i class="bi bi-play-fill"></i> <span>Prehrať výber</span>';
   }
   function trimPlay(from, to) {
-    const t = TRIM.t; if (!t) return;
+    if (!TRIM.buf) return;
+    trimStop();
     if (!audio.paused) audio.pause();
-    if (!TRIM.el) {
-      TRIM.el = new Audio(); TRIM.el.preload = 'auto';
-      try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        TRIM.ac = new AC(); TRIM.gain = TRIM.ac.createGain();
-        TRIM.ac.createMediaElementSource(TRIM.el).connect(TRIM.gain); TRIM.gain.connect(TRIM.ac.destination);
-      } catch (e) { TRIM.ac = null; }
+    if (!TRIM.ac) { const AC = window.AudioContext || window.webkitAudioContext; TRIM.ac = new AC(); TRIM.gain = TRIM.ac.createGain(); TRIM.gain.connect(TRIM.ac.destination); }
+    const ac = TRIM.ac; ac.resume();
+    to = Math.min(to ?? TRIM.e, TRIM.dur); from = Math.max(0, Math.min(from, to - 0.02));
+    const src = ac.createBufferSource(); src.buffer = TRIM.buf; src.connect(TRIM.gain);
+    TRIM.loop = !!TRIM.loop;
+    if (TRIM.loop) { src.loop = true; src.loopStart = TRIM.s; src.loopEnd = TRIM.e; src.start(0, from); }
+    else src.start(0, from, to - from);
+    src.onended = () => { if (TRIM.src === src) { TRIM.cur = TRIM.to; trimStop(); trimUi(); } };
+    Object.assign(TRIM, { src, playing: true, t0: ac.currentTime, from, to });
+    // orezanie bez úpravy súboru – náhľad prechodov
+    const g = TRIM.gain.gain, now = ac.currentTime; g.cancelScheduledValues(now); g.setValueAtTime(1, now);
+    if (!edited() && !TRIM.loop && (TRIM.fi || TRIM.fo)) {
+      const env = (c) => { let v = 1; if (TRIM.fi && c < TRIM.s + TRIM.fi) v = Math.max(0, (c - TRIM.s) / TRIM.fi); if (TRIM.fo && c > TRIM.e - TRIM.fo) v = Math.min(v, Math.max(0, (TRIM.e - c) / TRIM.fo)); return v; };
+      g.setValueAtTime(env(from), now);
+      if (TRIM.fi && from < TRIM.s + TRIM.fi) g.linearRampToValueAtTime(1, now + TRIM.s + TRIM.fi - from);
+      if (TRIM.fo && to > TRIM.e - TRIM.fo) { const fs = Math.max(from, TRIM.e - TRIM.fo); g.setValueAtTime(env(fs), now + fs - from); g.linearRampToValueAtTime(env(to), now + to - from); }
     }
-    const el = TRIM.el, url = streamUrl(t);
-    if (!el.src.endsWith(url.replace(BASE, ''))) el.src = url;
-    TRIM.playEnd = to ?? TRIM.e;
-    const start = () => {
-      el.currentTime = from;
-      if (TRIM.ac) { TRIM.ac.resume(); trimEnv(); }
-      el.play().catch(() => {});
-    };
-    if (el.readyState >= 1) start(); else el.addEventListener('loadedmetadata', start, { once: true });
-    TRIM.playing = true;
-    $('#modal-trim [data-trim="play"]').innerHTML = '<i class="bi bi-pause-fill"></i> <span>Zastaviť</span>';
+    $('#modal-trim [data-trim="play"]').innerHTML = '<i class="bi bi-stop-fill"></i> <span>Zastaviť</span>';
     const tick = () => {
       if (!TRIM.playing) return;
-      TRIM.cur = el.currentTime;
-      if (TRIM.cur >= TRIM.playEnd - 0.02 || el.ended) { TRIM.cur = TRIM.playEnd; trimStop(); trimSync(); return; }
-      if (TRIM.cur > TRIM.v1 || TRIM.cur < TRIM.v0) { const span = TRIM.v1 - TRIM.v0; TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.cur - span * 0.1)); TRIM.v1 = TRIM.v0 + span; trimSync(); }
+      let p = TRIM.from + (ac.currentTime - TRIM.t0);
+      if (TRIM.loop && p > TRIM.e) p = TRIM.s + ((p - TRIM.s) % Math.max(0.05, TRIM.e - TRIM.s));
+      TRIM.cur = Math.min(p, TRIM.dur);
+      if (TRIM.cur > TRIM.v1 || TRIM.cur < TRIM.v0) { const span = TRIM.v1 - TRIM.v0; TRIM.v0 = Math.max(0, Math.min(TRIM.dur - span, TRIM.cur - span * 0.1)); TRIM.v1 = TRIM.v0 + span; trimUi(); }
       else { $('#trim-cur').textContent = fmtTrim(TRIM.cur); trimDraw(); }
       TRIM.raf = requestAnimationFrame(tick);
     };
     TRIM.raf = requestAnimationFrame(tick);
   }
-  function trimEnv() {
-    const g = TRIM.gain.gain, now = TRIM.ac.currentTime, c = TRIM.el.currentTime;
-    g.cancelScheduledValues(now);
-    let v = 1;
-    if (TRIM.fi > 0 && c < TRIM.s + TRIM.fi) v = Math.max(0, (c - TRIM.s) / TRIM.fi);
-    if (TRIM.fo > 0 && c > TRIM.e - TRIM.fo) v = Math.min(v, Math.max(0, (TRIM.e - c) / TRIM.fo));
-    g.setValueAtTime(v, now);
-    if (TRIM.fi > 0 && c < TRIM.s + TRIM.fi) g.linearRampToValueAtTime(1, now + TRIM.s + TRIM.fi - c);
-    if (TRIM.fo > 0 && c < TRIM.e) { const fs = TRIM.e - TRIM.fo; if (c < fs) g.setValueAtTime(1, now + fs - c); g.linearRampToValueAtTime(0, now + Math.max(0.02, TRIM.e - c)); }
+
+  // ---------- úpravy (každá vytvorí novú pracovnú stopu, stará ide do „Späť“)
+  const secToI = (b, t) => Math.max(0, Math.min(b.length, Math.round(t * b.sampleRate)));
+  function selRange(b) { const a = secToI(b, TRIM.s), z = secToI(b, TRIM.e); return z - a < 2 ? [0, b.length] : [a, z]; }
+  function copyRange(b, a, z, extraFront = 0, extraBack = 0) {
+    const out = mkBuf(z - a + extraFront + extraBack, b.numberOfChannels, b.sampleRate);
+    for (let c = 0; c < b.numberOfChannels; c++) out.getChannelData(c).set(b.getChannelData(c).subarray(a, z), extraFront);
+    return out;
   }
-  /** Ticho na začiatku a na konci (pod -45 dB). */
-  function trimSilence() {
-    const d = TRIM.peaksBuf; if (!d) { P.toast('Vlna ešte nie je načítaná.', 'warning'); return; }
-    const r = TRIM.rate, win = Math.round(r * 0.05), thr = Math.pow(10, -45 / 20);
-    const loud = (i) => { let m = 0; for (let k = i; k < Math.min(d.length, i + win); k++) { const v = Math.abs(d[k]); if (v > m) m = v; } return m > thr; };
-    let a = 0; while (a < d.length && !loud(a)) a += win;
-    let b = d.length - win; while (b > a && !loud(b)) b -= win;
-    if (a >= d.length) { P.toast('Skladba je celá tichá.', 'warning'); return; }
-    TRIM.s = Math.max(0, a / r - 0.05); TRIM.e = Math.min(TRIM.dur, (b + win) / r + 0.15);
-    trimSync();
-    P.toast(`Orezané ticho: ${(TRIM.s).toFixed(1)} s na začiatku, ${(TRIM.dur - TRIM.e).toFixed(1)} s na konci`);
+  function mapRange(b, fn, all) {
+    const out = copyRange(b, 0, b.length), [a, z] = all ? [0, b.length] : selRange(b);
+    for (let c = 0; c < out.numberOfChannels; c++) { const d = out.getChannelData(c); for (let i = a; i < z; i++) d[i] = fn(d[i], i - a, z - a, c, i); }
+    return out;
   }
-  function trimApplyTrack(track) {
-    const t = T(track.id);
-    if (t) Object.assign(t, track); else { S.tracks.push(track); S.byId.set(track.id, track); }
-    return t || track;
+  const OPS = {
+    keep(b) { const [a, z] = selRange(b); TRIM.after = { s: 0, e: 1e9, cur: 0 }; return copyRange(b, a, z); },
+    cut(b) {
+      const [a, z] = selRange(b); if (a === 0 && z === b.length) throw new Error('Výber je celá skladba – nie je čo ponechať.');
+      const xf = Math.min(Math.round(b.sampleRate * 0.012), a, b.length - z); // krátke prelínanie v mieste strihu, aby nepraskalo
+      const out = mkBuf(b.length - (z - a), b.numberOfChannels, b.sampleRate);
+      for (let c = 0; c < b.numberOfChannels; c++) {
+        const d = b.getChannelData(c), o = out.getChannelData(c);
+        o.set(d.subarray(0, a)); o.set(d.subarray(z), a);
+        for (let k = 0; k < xf; k++) { const w = k / xf; o[a - xf + k] = d[a - xf + k] * (1 - w) + d[z - xf + k] * w; }
+      }
+      TRIM.after = { s: a / b.sampleRate, e: a / b.sampleRate + 0.05, cur: a / b.sampleRate, keepSel: false };
+      return out;
+    },
+    mute(b) { const r = Math.round(b.sampleRate * 0.005); return mapRange(b, (v, i, n) => i < r ? v * (1 - i / r) : i > n - r ? v * (1 - (n - i) / r) : 0); },
+    async 'silence-in'(b) {
+      const v = await promptDlg('Vložiť ticho na kurzor – dĺžka v sekundách', '2', 'Vložiť'); if (v === null) return null;
+      const sec = Math.max(0.05, Math.min(60, parseFloat(String(v).replace(',', '.')) || 0));
+      const at = secToI(b, TRIM.cur), n = Math.round(sec * b.sampleRate);
+      const out = mkBuf(b.length + n, b.numberOfChannels, b.sampleRate);
+      for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c), o = out.getChannelData(c); o.set(d.subarray(0, at)); o.set(d.subarray(at), at + n); }
+      TRIM.after = { s: at / b.sampleRate, e: at / b.sampleRate + sec, cur: at / b.sampleRate };
+      return out;
+    },
+    'trim-silence'(b) {
+      const thr = Math.pow(10, -45 / 20), win = Math.round(b.sampleRate * 0.02);
+      const loud = (i) => { for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let k = i; k < Math.min(b.length, i + win); k += 2) if ((d[k] < 0 ? -d[k] : d[k]) > thr) return true; } return false; };
+      let a = 0; while (a < b.length && !loud(a)) a += win;
+      let z = b.length - win; while (z > a && !loud(z)) z -= win;
+      if (a >= b.length) throw new Error('Skladba je celá tichá.');
+      a = Math.max(0, a - Math.round(b.sampleRate * 0.05)); z = Math.min(b.length, z + win + Math.round(b.sampleRate * 0.2));
+      if (a === 0 && z >= b.length) throw new Error('Na začiatku ani na konci nie je ticho.');
+      P.toast(`Odstránené ticho: ${(a / b.sampleRate).toFixed(1)} s na začiatku, ${((b.length - z) / b.sampleRate).toFixed(1)} s na konci`);
+      TRIM.after = { s: 0, e: 1e9, cur: 0 };
+      return copyRange(b, a, z);
+    },
+    async gain(b) {
+      const v = await promptDlg('Hlasitosť výberu v dB (napr. 3 = hlasnejšie, −6 = tichšie)', '3', 'Použiť'); if (v === null) return null;
+      const db = Math.max(-40, Math.min(24, parseFloat(String(v).replace(',', '.').replace('−', '-')) || 0)); if (!db) return null;
+      const k = Math.pow(10, db / 20); let clip = 0;
+      const out = mapRange(b, (x) => { const y = x * k; if (y > 1 || y < -1) { clip++; return y > 0 ? 1 : -1; } return y; });
+      if (clip > b.sampleRate * 0.01) P.toast('Pozor: zvuk na niektorých miestach skresľuje (prekročená plná hlasitosť). Skúste Normalizovať.', 'warning', 6000);
+      return out;
+    },
+    normalize(b) {
+      const [a, z] = selRange(b); let m = 0;
+      for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = a; i < z; i++) { const v = d[i] < 0 ? -d[i] : d[i]; if (v > m) m = v; } }
+      if (m < 1e-4) throw new Error('Výber je tichý.');
+      const k = Math.pow(10, -1 / 20) / m;
+      P.toast(`Normalizované: ${(20 * Math.log10(k)).toFixed(1)} dB`);
+      return mapRange(b, (x) => x * k);
+    },
+    'fade-in'(b) { return mapRange(b, (x, i, n) => x * (i / n)); },
+    'fade-out'(b) { return mapRange(b, (x, i, n) => x * (1 - i / n)); },
+    async speed(b) {
+      const v = await promptDlg('Rýchlosť celej skladby (napr. 1,1 = o 10 % rýchlejšie, 0,9 = pomalšie). Mení sa aj výška tónu.', '1.05', 'Použiť'); if (v === null) return null;
+      const r = Math.max(0.5, Math.min(2, parseFloat(String(v).replace(',', '.')) || 1)); if (r === 1) return null;
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const ctx = new OAC(b.numberOfChannels, Math.ceil(b.length / r), b.sampleRate);
+      const s = ctx.createBufferSource(); s.buffer = b; s.playbackRate.value = r; s.connect(ctx.destination); s.start();
+      TRIM.after = { s: TRIM.s / r, e: TRIM.e / r, cur: TRIM.cur / r };
+      return ctx.startRendering();
+    },
+    async eq(b) {
+      if (!EQ.on) throw new Error('Ekvalizér je vypnutý – zapnite ho a nastavte (tlačidlo ekvalizéra hore), potom použite.');
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const ctx = new OAC(b.numberOfChannels, b.length, b.sampleRate);
+      const s = ctx.createBufferSource(); s.buffer = b;
+      const pre = ctx.createGain(); pre.gain.value = Math.pow(10, eqPreamp() / 20);
+      let node = s; node.connect(pre); node = pre;
+      EQ.bands.forEach(bd => {
+        if (!bd || !bd.on) return;
+        const f = ctx.createBiquadFilter(); f.type = bd.t; f.frequency.value = Math.min(20000, Math.max(20, bd.f)); f.Q.value = Math.min(18, Math.max(0.1, bd.q));
+        f.gain.value = EQ_GAIN_TYPES.includes(bd.t) ? bd.g : 0; node.connect(f); node = f;
+      });
+      node.connect(ctx.destination); s.start();
+      const out = await ctx.startRendering();
+      P.toast(`Použitý ekvalizér „${EQ.preset || 'vlastný'}“. Pri počúvaní ho môžete vypnúť, aby sa nepoužil dvakrát.`, 'success', 6000);
+      return out;
+    },
+    mono(b) {
+      if (b.numberOfChannels < 2) throw new Error('Skladba už je mono.');
+      const out = mkBuf(b.length, 2, b.sampleRate), l = b.getChannelData(0), r = b.getChannelData(1), o0 = out.getChannelData(0), o1 = out.getChannelData(1);
+      for (let i = 0; i < b.length; i++) { const m = (l[i] + r[i]) / 2; o0[i] = m; o1[i] = m; }
+      return out;
+    },
+    swap(b) {
+      if (b.numberOfChannels < 2) throw new Error('Skladba je mono.');
+      const out = mkBuf(b.length, 2, b.sampleRate); out.getChannelData(0).set(b.getChannelData(1)); out.getChannelData(1).set(b.getChannelData(0));
+      return out;
+    },
+    reverse(b) { const out = copyRange(b, 0, b.length), [a, z] = selRange(b); for (let c = 0; c < out.numberOfChannels; c++) out.getChannelData(c).subarray(a, z).reverse(); return out; },
+  };
+  async function trimOp(name) {
+    if (!TRIM.buf || TRIM.busy) return;
+    if (name === 'split') { trimSplit(); return; }
+    trimStop();
+    TRIM.busy = true; TRIM.after = null; trimUi();
+    const msg = $('#trim-msg');
+    const slow = setTimeout(() => { msg.hidden = false; msg.innerHTML = '<div class="spinner-border spinner-border-sm"></div> Upravujem…'; }, 150);
+    try {
+      await new Promise(r => setTimeout(r, 0));
+      const out = await OPS[name](TRIM.buf);
+      if (!out) return;
+      TRIM.undo.push({ buf: TRIM.buf, s: TRIM.s, e: TRIM.e, cur: TRIM.cur }); if (TRIM.undo.length > ED_UNDO) TRIM.undo.shift();
+      TRIM.redo = [];
+      setBuf(out);
+      const a = TRIM.after;
+      if (a) { TRIM.s = a.s; TRIM.e = Math.min(a.e, TRIM.dur); TRIM.cur = a.cur; }
+      else TRIM.e = Math.min(TRIM.e, TRIM.dur);
+      if (TRIM.e - TRIM.s < 0.06) { TRIM.s = 0; TRIM.e = TRIM.dur; }
+    } catch (e) { P.toast(e.message || 'Úprava sa nepodarila.', 'warning', 5000); }
+    finally { clearTimeout(slow); msg.hidden = true; TRIM.busy = false; trimUi(); }
   }
-  async function trimSaveSoft(clear) {
-    const t = TRIM.t; if (!t) return;
-    const data = clear ? { id: t.id, clear: 1 } : { id: t.id, start: +TRIM.s.toFixed(3), end: +TRIM.e.toFixed(3), fade_in: TRIM.fi, fade_out: TRIM.fo };
-    const r = await P.api('trim_save', data);
-    if (r.track) trimApplyTrack(r.track);
-    else {
-      // bez internetu – uložíme hneď lokálne, na server sa pošle neskôr
-      const full = TRIM.s < 0.01 && TRIM.e >= TRIM.dur - 0.05 && !TRIM.fi && !TRIM.fo;
-      t.trim = clear || full ? null : { s: TRIM.s, e: TRIM.e >= TRIM.dur - 0.05 ? null : TRIM.e, fi: TRIM.fi, fo: TRIM.fo };
-    }
-    trimModal().hide();
-    render();
-    P.toast(clear ? 'Orezanie zrušené – skladba hrá celá' : (r.queued ? 'Orezanie uložené, na server sa odošle po pripojení' : 'Orezanie uložené'));
+  function trimHistory(from, to) {
+    if (!from.length || TRIM.busy) return;
+    trimStop();
+    to.push({ buf: TRIM.buf, s: TRIM.s, e: TRIM.e, cur: TRIM.cur });
+    const st = from.pop(); setBuf(st.buf); Object.assign(TRIM, { s: st.s, e: st.e, cur: st.cur });
+    trimUi();
   }
+
+  // ---------- kódovanie a uloženie
   function loadLame() {
     if (window.lamejs) return Promise.resolve();
     return new Promise((res, rej) => {
@@ -3965,103 +4115,169 @@
       document.head.appendChild(s);
     });
   }
-  /** Strih v prehliadači: dekódovať, vybrať úsek, prechody, zakódovať do MP3 a nahrať. */
-  async function trimCutBrowser(t, mode, progress) {
+  /** Pracovná stopa (prípadne len jej časť a s prechodmi pre orezanie bez úpravy súboru) → MP3. */
+  async function encodeMp3(b, a, z, progress) {
     await loadLame();
-    const buf = await (await fetch(streamUrl(t), { credentials: 'same-origin' })).arrayBuffer();
-    progress(5, 'Dekódujem…');
-    const rate = 44100;
-    const ab = await decodeAtCh(buf, rate);
-    const chs = Math.min(2, ab.numberOfChannels);
-    const a = Math.floor(TRIM.s * rate), b = Math.min(ab.length, Math.ceil(TRIM.e * rate)), n = b - a;
-    const kbps = ['flac', 'wav', 'aiff', 'ape', 'alac'].includes(t.format) ? 320 : Math.min(320, Math.max(128, Math.round((t.size * 8 / 1000) / Math.max(1, t.duration) / 32) * 32 || 192));
-    const enc = new lamejs.Mp3Encoder(chs, rate, kbps);
-    const src = [...Array(chs)].map((_, c) => ab.getChannelData(c));
-    const fiN = TRIM.fi * rate, foN = TRIM.fo * rate;
-    const out = []; const block = 1152 * 20;
+    const chs = Math.min(2, b.numberOfChannels), kbps = +$('#trim-kbps').value || 192;
+    const enc = new lamejs.Mp3Encoder(chs, b.sampleRate, kbps);
+    const src = [...Array(chs)].map((_, c) => b.getChannelData(c)), n = z - a, out = [], block = 1152 * 20;
     for (let i = 0; i < n; i += block) {
       const len = Math.min(block, n - i);
-      const pcm = src.map(d => {
-        const o = new Int16Array(len);
-        for (let k = 0; k < len; k++) {
-          const p = i + k; let g = 1;
-          if (fiN && p < fiN) g = p / fiN;
-          if (foN && p > n - foN) g = Math.min(g, (n - p) / foN);
-          const v = Math.max(-1, Math.min(1, d[a + p] * g));
-          o[k] = v < 0 ? v * 0x8000 : v * 0x7fff;
-        }
-        return o;
-      });
+      const pcm = src.map(d => { const o = new Int16Array(len); for (let k = 0; k < len; k++) { const v = Math.max(-1, Math.min(1, d[a + i + k])); o[k] = v < 0 ? v * 0x8000 : v * 0x7fff; } return o; });
       const mp3 = chs === 2 ? enc.encodeBuffer(pcm[0], pcm[1]) : enc.encodeBuffer(pcm[0]);
       if (mp3.length) out.push(mp3);
-      if ((i / block) % 10 === 0) { progress(5 + Math.round(i / n * 80), 'Kódujem MP3…'); await new Promise(r => setTimeout(r, 0)); }
+      if ((i / block) % 8 === 0) { progress(Math.round(i / n * 100)); await new Promise(r => setTimeout(r, 0)); }
     }
     const end = enc.flush(); if (end.length) out.push(end);
-    const blob = new Blob(out, { type: 'audio/mpeg' });
-    progress(88, 'Nahrávam na server…');
+    return new Blob(out, { type: 'audio/mpeg' });
+  }
+  function encodeWav(b) {
+    const ch = b.numberOfChannels, n = b.length, rate = b.sampleRate, bytes = n * ch * 2;
+    const v = new DataView(new ArrayBuffer(44 + bytes)); let o = 0;
+    const str = (s) => { for (let i = 0; i < s.length; i++) v.setUint8(o++, s.charCodeAt(i)); };
+    str('RIFF'); v.setUint32(o, 36 + bytes, true); o += 4; str('WAVE'); str('fmt '); v.setUint32(o, 16, true); o += 4; v.setUint16(o, 1, true); o += 2; v.setUint16(o, ch, true); o += 2;
+    v.setUint32(o, rate, true); o += 4; v.setUint32(o, rate * ch * 2, true); o += 4; v.setUint16(o, ch * 2, true); o += 2; v.setUint16(o, 16, true); o += 2; str('data'); v.setUint32(o, bytes, true); o += 4;
+    const d = [...Array(ch)].map((_, c) => b.getChannelData(c));
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { const s = Math.max(-1, Math.min(1, d[c][i])); v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2; }
+    return new Blob([v], { type: 'audio/wav' });
+  }
+  function trimProgress(label) {
+    const msg = $('#trim-msg');
+    return (p) => { msg.hidden = false; msg.innerHTML = `<div class="spinner-border spinner-border-sm"></div> ${esc(label)} ${p}%`; };
+  }
+  async function trimBusy(fn) {
+    if (TRIM.busy) return; trimStop(); TRIM.busy = true; trimUi();
+    $$('#modal-trim [data-bs-toggle="dropdown"]').forEach(d => { const i = bootstrap.Dropdown.getInstance(d); if (i) i.hide(); });
+    const btns = $$('#modal-trim .modal-footer button, #modal-trim .modal-header button'); btns.forEach(b => { b.disabled = true; });
+    try { return await fn(); }
+    catch (e) { const m = $('#trim-msg'); m.hidden = false; m.innerHTML = `<i class="bi bi-exclamation-triangle"></i> ${esc(e.message || 'Nepodarilo sa.')} <button type="button" class="btn btn-sm btn-link" data-trim="msg-close">OK</button>`; }
+    finally { TRIM.busy = false; btns.forEach(b => { b.disabled = false; }); trimUi(); }
+  }
+  function trimApplyTrack(track) {
+    const t = T(track.id);
+    if (t) Object.assign(t, track); else { S.tracks.push(track); S.byId.set(track.id, track); }
+    return t || track;
+  }
+  async function uploadEdited(blob, mode, title, dur) {
     const fd = new FormData();
-    fd.append('id', t.id); fd.append('mode', mode); fd.append('duration', (n / rate).toFixed(2));
-    fd.append('file', blob, 'trim.mp3');
+    fd.append('id', TRIM.t.id); fd.append('mode', mode); fd.append('duration', dur.toFixed(2));
+    if (title) fd.append('title', title);
+    fd.append('file', blob, 'edit.mp3');
     return P.api('trim_upload', fd);
   }
-  async function decodeAtCh(buf, rate) {
-    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    try { if (OAC) return await new OAC(2, 1, rate).decodeAudioData(buf.slice(0)); } catch (e) { /* skúsime bežný kontext */ }
-    const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC();
-    try { return await new Promise((res, rej) => { const p = ac.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); } finally { ac.close && ac.close(); }
-  }
-  async function trimCut(mode) {
-    const t = TRIM.t; if (!t || TRIM.busy) return;
-    if (!isOn()) { P.toast('Strih súboru potrebuje internet. Bez neho použite „Uložiť orezanie“.', 'warning', 5000); return; }
-    const browser = !S.ffmpeg;
-    const ok = await confirmDlg(mode === 'copy' ? 'Uložiť orezanú kópiu?' : 'Natrvalo orezať súbor?',
-      (mode === 'copy' ? `Vznikne nová skladba „${t.title} (orezané)“ s dĺžkou ${fmtTrim(TRIM.e - TRIM.s)}. Pôvodná ostane.`
-        : `Súbor „${t.title}“ sa skráti na ${fmtTrim(TRIM.e - TRIM.s)}. Vystrihnuté časti sa nedajú vrátiť. Playlisty a poznámky ostanú.`)
-      + (browser ? ' Strih prebehne v prehliadači a výsledok bude MP3.' : ''), mode === 'copy' ? 'Uložiť' : 'Orezať', mode !== 'copy');
+  async function trimSave(mode) {
+    const t = TRIM.t; if (!t || !TRIM.buf) return;
+    if (!isOn()) { P.toast('Uloženie do knižnice potrebuje internet. Offline môžete skladbu stiahnuť alebo použiť orezanie bez úpravy súboru.', 'warning', 6000); return; }
+    const b = TRIM.buf;
+    // bez úprav = uloží sa výber (ako pri jednoduchom orezaní); po úpravách celá upravená skladba
+    const [a, z] = edited() ? [0, b.length] : selRange(b);
+    const len = (z - a) / b.sampleRate;
+    const ok = await confirmDlg(mode === 'copy' ? 'Uložiť ako novú skladbu?' : 'Natrvalo nahradiť súbor?',
+      (mode === 'copy' ? `Vznikne nová skladba „${t.title} (upravené)“ (${fmtTrim(len)}). Pôvodná ostane.` : `Súbor „${t.title}“ sa nahradí upravenou verziou (${fmtTrim(len)}). Pôvodný sa nedá vrátiť. Playlisty a poznámky ostanú.`)
+      + ' Výsledok bude MP3 ' + $('#trim-kbps').value + ' kb/s.', mode === 'copy' ? 'Uložiť' : 'Nahradiť', mode !== 'copy');
     if (!ok) return;
-    trimStop();
-    TRIM.busy = true;
-    const btns = $$('#modal-trim .modal-footer button'); btns.forEach(b => { b.disabled = true; });
-    const msg = $('#trim-msg');
-    const progress = (p, txt) => { msg.hidden = false; msg.innerHTML = `<div class="spinner-border spinner-border-sm"></div> ${esc(txt)} ${p}%`; };
-    try {
-      progress(0, browser ? 'Pripravujem…' : 'Strihám na serveri…');
-      const r = browser ? await trimCutBrowser(t, mode, progress)
-        : await P.api('trim_cut', { id: t.id, mode, start: +TRIM.s.toFixed(3), end: +TRIM.e.toFixed(3), fade_in: TRIM.fi, fade_out: TRIM.fo });
+    await trimBusy(async () => {
+      const blob = await encodeMp3(b, a, z, trimProgress('Kódujem MP3…'));
+      trimProgress('Nahrávam na server…')(100);
+      const r = await uploadEdited(blob, mode, mode === 'copy' ? t.title + ' (upravené)' : '', len);
       const nt = trimApplyTrack(r.track);
       if (mode !== 'copy') {
-        // stará kópia v offline úložisku už neplatí
         if (OFF.has(t.id)) { await OFF.remove([t.id]); OFF.save([nt]); }
-        if (S.prefs.rg && t.id > 0) RG.enqueue(t.id);
-        if (current() && current().id === t.id) { const pos = 0, playing = !audio.paused; playIndex(S.qi, playing, pos); }
+        if (S.prefs.rg) RG.enqueue(t.id);
+        if (current() && current().id === t.id) playIndex(S.qi, !audio.paused, 0);
       } else if (S.prefs.rg) RG.enqueue(nt.id);
-      trimModal().hide(); render();
-      P.toast(mode === 'copy' ? 'Orezaná skladba pridaná do knižnice' : 'Súbor orezaný', 'success');
-    } catch (e) {
-      msg.hidden = false; msg.innerHTML = `<i class="bi bi-exclamation-triangle"></i> ${esc(e.message || 'Strih sa nepodaril.')}`;
-    } finally {
-      TRIM.busy = false; btns.forEach(b => { b.disabled = false; });
+      TRIM.undo = []; TRIM.closing = true; trimModal().hide(); render();
+      P.toast(mode === 'copy' ? 'Upravená skladba pridaná do knižnice' : 'Súbor skladby nahradený', 'success');
+    });
+  }
+  async function trimSplit() {
+    const t = TRIM.t, b = TRIM.buf; if (!t || !b) return;
+    if (!isOn()) { P.toast('Rozdelenie potrebuje internet (časti sa nahrajú na server).', 'warning'); return; }
+    const at = secToI(b, TRIM.cur);
+    if (at < b.sampleRate * 0.5 || b.length - at < b.sampleRate * 0.5) { P.toast('Kliknite do vlny na miesto, kde sa má skladba rozdeliť (aspoň 0,5 s od začiatku a konca).', 'warning', 5000); return; }
+    if (!await confirmDlg('Rozdeliť skladbu?', `Vzniknú dve nové skladby: „${t.title} (1. časť)“ (${fmtTrim(at / b.sampleRate)}) a „${t.title} (2. časť)“ (${fmtTrim((b.length - at) / b.sampleRate)}). Pôvodná skladba ostane.`, 'Rozdeliť', false)) return;
+    await trimBusy(async () => {
+      const parts = [[0, at, '1. časť'], [at, b.length, '2. časť']];
+      for (const [i, [a, z, lbl]] of parts.entries()) {
+        const blob = await encodeMp3(b, a, z, (p) => trimProgress(`Kódujem ${i + 1}. časť…`)(p));
+        const r = await uploadEdited(blob, 'copy', `${t.title} (${lbl})`, (z - a) / b.sampleRate);
+        trimApplyTrack(r.track); if (S.prefs.rg) RG.enqueue(r.track.id);
+      }
+      TRIM.undo = []; TRIM.closing = true; trimModal().hide(); render();
+      P.toast('Skladba rozdelená na dve nové skladby', 'success');
+    });
+  }
+  async function trimDownload(fmt) {
+    const t = TRIM.t, b = TRIM.buf; if (!t || !b) return;
+    await trimBusy(async () => {
+      const [a, z] = edited() ? [0, b.length] : selRange(b);
+      const blob = fmt === 'wav' ? encodeWav(a === 0 && z === b.length ? b : copyRange(b, a, z)) : await encodeMp3(b, a, z, trimProgress('Kódujem MP3…'));
+      const url = URL.createObjectURL(blob), el = document.createElement('a');
+      el.href = url; el.download = ((t.artist ? t.artist + ' - ' : '') + t.title).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120) + (edited() ? ' (upravené)' : '') + '.' + fmt;
+      document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      $('#trim-msg').hidden = true;
+    });
+  }
+  /** Orezanie bez úpravy súboru (uloží len začiatok, koniec a prechody). */
+  async function trimSaveSoft(clear) {
+    const t = TRIM.t; if (!t) return;
+    const data = clear ? { id: t.id, clear: 1 } : { id: t.id, start: +TRIM.s.toFixed(3), end: +TRIM.e.toFixed(3), fade_in: TRIM.fi, fade_out: TRIM.fo };
+    const r = await P.api('trim_save', data);
+    if (r.track) trimApplyTrack(r.track);
+    else {
+      const full = TRIM.s < 0.01 && TRIM.e >= TRIM.dur - 0.05 && !TRIM.fi && !TRIM.fo;
+      t.trim = clear || full ? null : { s: TRIM.s, e: TRIM.e >= TRIM.dur - 0.05 ? null : TRIM.e, fi: TRIM.fi, fo: TRIM.fo };
     }
+    TRIM.closing = true; trimModal().hide();
+    render();
+    P.toast(clear ? 'Orezanie zrušené – skladba hrá celá' : (r.queued ? 'Orezanie uložené, na server sa odošle po pripojení' : 'Orezanie uložené'));
   }
   $('#modal-trim').addEventListener('click', async (e) => {
+    const op = e.target.closest('[data-op]'); if (op && TRIM.t) { trimOp(op.dataset.op); return; }
     const b = e.target.closest('[data-trim]'); if (!b || !TRIM.t) return;
     switch (b.dataset.trim) {
       case 'play':
         if (TRIM.playing) { trimStop(); break; }
-        trimPlay(TRIM.cur >= TRIM.s && TRIM.cur < TRIM.e - 0.2 ? TRIM.cur : TRIM.s); break;
-      case 'play-end': trimPlay(Math.max(TRIM.s, TRIM.e - 4)); break;
-      case 'nudge': TRIM[b.dataset.k] += +b.dataset.d; trimSync(); break;
-      case 'set': TRIM[b.dataset.k] = TRIM.cur; trimSync(); break;
+        trimPlay(TRIM.cur >= TRIM.s && TRIM.cur < TRIM.e - 0.2 ? TRIM.cur : TRIM.s, TRIM.e); break;
+      case 'play-cur': trimPlay(TRIM.cur, TRIM.dur); break;
+      case 'loop': TRIM.loop = !TRIM.loop; if (TRIM.playing) trimPlay(TRIM.cur, TRIM.e); trimUi(); break;
+      case 'nudge': TRIM[b.dataset.k] += +b.dataset.d; trimUi(); break;
+      case 'set': TRIM[b.dataset.k] = TRIM.cur; trimUi(); break;
+      case 'all': TRIM.s = 0; TRIM.e = TRIM.dur; trimUi(); break;
       case 'zoom-in': trimZoom(2, TRIM.cur); break;
       case 'zoom-out': trimZoom(0.5, (TRIM.v0 + TRIM.v1) / 2); break;
+      case 'zoom-sel': { const pad = (TRIM.e - TRIM.s) * 0.05; TRIM.v0 = Math.max(0, TRIM.s - pad); TRIM.v1 = Math.min(TRIM.dur, Math.max(TRIM.v0 + 0.5, TRIM.e + pad)); trimUi(); break; }
       case 'zoom-fit': trimZoom(0); break;
-      case 'silence': trimSilence(); break;
-      case 'reset': TRIM.s = 0; TRIM.e = TRIM.dur; TRIM.fi = TRIM.fo = 0; trimSync(); break;
+      case 'undo': trimHistory(TRIM.undo, TRIM.redo); break;
+      case 'redo': trimHistory(TRIM.redo, TRIM.undo); break;
       case 'save': try { await trimSaveSoft(false); } catch (err) { P.toast(err.message, 'danger'); } break;
       case 'clear': try { await trimSaveSoft(true); } catch (err) { P.toast(err.message, 'danger'); } break;
-      case 'cut': trimCut(b.dataset.mode); break;
+      case 'cut': trimSave(b.dataset.mode); break;
+      case 'dl': trimDownload(b.dataset.fmt); break;
+      case 'msg-close': $('#trim-msg').hidden = true; break;
     }
   });
+  // klávesy v editore (majú prednosť pred skratkami prehrávača)
+  $('#modal-trim').addEventListener('keydown', (e) => {
+    if (!TRIM.t || e.target.matches('input, select, textarea') || $('#modal-dialog.show')) return;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    let done = true;
+    if (k === ' ') { if (TRIM.playing) trimStop(); else trimPlay(TRIM.cur >= TRIM.s && TRIM.cur < TRIM.e - 0.2 ? TRIM.cur : TRIM.s, TRIM.e); }
+    else if (mod && k === 'z' && !e.shiftKey) trimHistory(TRIM.undo, TRIM.redo);
+    else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) trimHistory(TRIM.redo, TRIM.undo);
+    else if (mod) done = false;
+    else if (k === 'i') { TRIM.s = TRIM.cur; trimUi(); }
+    else if (k === 'o') { TRIM.e = TRIM.cur; trimUi(); }
+    else if (k === 'a') { TRIM.s = 0; TRIM.e = TRIM.dur; trimUi(); }
+    else if (k === 'delete' || k === 'backspace') trimOp('cut');
+    else if (k === 'arrowleft' || k === 'arrowright') { TRIM.cur += (k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 5 : 0.5); trimUi(); }
+    else if (k === 'home') { TRIM.cur = 0; trimUi(); }
+    else if (k === 'end') { TRIM.cur = TRIM.dur; trimUi(); }
+    else if (k === '+' || k === '=') trimZoom(2, TRIM.cur);
+    else if (k === '-') trimZoom(0.5, TRIM.cur);
+    else done = false;
+    if (done) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
 
   // ------------------------------------------------------------------ texty piesní (.lrc – synchronizované s hudbou)
   const lyrCache = new Map(); // id -> { synced, lines: [{ t, text }], raw }
@@ -4829,7 +5045,7 @@
     return { tree, fid: cur };
   }
   let placeChain = Promise.resolve();
-  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id, snap: () => profileSnapshot(), applyProfile: (d) => profileApply(d), prefs: () => S.prefs, setPref: (k, v) => setPref(k, v), itemNote: (k) => itemNote(k) };
+  window.PlayerDebug = { recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id, snap: () => profileSnapshot(), applyProfile: (d) => profileApply(d), prefs: () => S.prefs, setPref: (k, v) => setPref(k, v), itemNote: (k) => itemNote(k), ed: () => ({ dur: TRIM.dur, s: TRIM.s, e: TRIM.e, cur: TRIM.cur, undo: TRIM.undo.length, redo: TRIM.redo.length, ch: TRIM.buf ? TRIM.buf.numberOfChannels : 0, ready: !!TRIM.buf, busy: TRIM.busy, peak: TRIM.buf ? TRIM.buf.getChannelData(0).reduce((m, v) => Math.max(m, Math.abs(v)), 0) : 0 }), edSet: (o) => { Object.assign(TRIM, o); trimUi(); } };
   window.PlayerUpload = { queue: (files, dest) => queueUploads(files, dest), target: (el) => { const t = dropTarget(el); return t && t.dest; } };
   async function placeUploaded(item, tid) {
     const d = item.dest; if (!d) return;
@@ -5060,7 +5276,7 @@
   }
   // ------------------------------------------------------------------ profily nastavení (uložené v účte na webe)
   const PROFILE_SKIP = ['smart', 'folders', 'inFolder', 'plTree', 'plOrder', 'trackEnd', 'eqUser'];
-  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed', 'player.noteColor'];
+  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed', 'player.noteColor', 'player.trimKbps'];
   function profileSnapshot() {
     const prefs = JSON.parse(JSON.stringify(S.prefs));
     PROFILE_SKIP.forEach(k => delete prefs[k]);

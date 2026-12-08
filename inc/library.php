@@ -513,14 +513,15 @@ function track_trim_cut(int $uid, int $id, array $in, string $mode): array
 }
 
 /** Uloží orezaný súbor (už je v music_dir) – nahradí súbor skladby alebo vytvorí novú skladbu. */
-function track_trim_store(int $uid, array $tr, string $file, float $dur, string $mime, string $format, string $mode): array
+function track_trim_store(int $uid, array $tr, string $file, float $dur, string $mime, string $format, string $mode, string $title = ''): array
 {
+    $title = trim($title) !== '' ? trim($title) : $tr['title'] . ' (orezané)';
     $path = music_dir() . '/' . $file;
     $dur = round($dur, 2);
     if ($mode === 'copy') {
         db()->prepare('INSERT INTO ' . t('tracks') . ' (user_id, title, artist, album, genre, year, track_no, duration, file_name, original_name, file_size, mime, format, cover, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())')->execute([
-            $uid, mb_substr($tr['title'] . ' (orezané)', 0, 255), $tr['artist'], $tr['album'], $tr['genre'], $tr['year'], $tr['track_no'],
+            $uid, mb_substr($title, 0, 255), $tr['artist'], $tr['album'], $tr['genre'], $tr['year'], $tr['track_no'],
             $dur, $file, $tr['original_name'], filesize($path), $mime, $format, $tr['cover'],
         ]);
         return get_track($uid, (int)db()->lastInsertId());
@@ -535,7 +536,7 @@ function track_trim_store(int $uid, array $tr, string $file, float $dur, string 
 }
 
 /** Strih spravený v prehliadači (bez ffmpeg na serveri): prehliadač pošle hotový MP3 súbor. */
-function track_trim_upload(int $uid, int $id, ?array $file, float $dur, string $mode): array
+function track_trim_upload(int $uid, int $id, ?array $file, float $dur, string $mode, string $title = ''): array
 {
     $tr = own_track($uid, $id);
     if (!$file || ($file['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
@@ -556,5 +557,5 @@ function track_trim_upload(int $uid, int $id, ?array $file, float $dur, string $
     }
     $probe = ffprobe_info("$dir/$name.mp3");
     $dur = (float)($probe['duration'] ?? 0) ?: $dur;
-    return track_trim_store($uid, $tr, "$uid/$name.mp3", max(0, min(86400, $dur)), 'audio/mpeg', 'mp3', $mode);
+    return track_trim_store($uid, $tr, "$uid/$name.mp3", max(0, min(86400, $dur)), 'audio/mpeg', 'mp3', $mode, $title);
 }
