@@ -3541,14 +3541,26 @@
       { n = i + 1 < OPEN.ids.length ? T(OPEN.ids[i + 1]) : null; pv = i > 0 ? T(OPEN.ids[i - 1]) : null; }
       const need = [pv, t, n].filter(x => x && x.note && !noteCache.has(x.id) && !NOTE_TRIED.has(x.id));
       if (need.length) { need.forEach(x => NOTE_TRIED.add(x.id)); Promise.all(need.map(x => loadNote(x.id))).then(renderNote); }
+    } else if (byOpen) {
+      // v otvorenom zozname nič nehrá – ukážeme poznámky jeho skladieb (v poradí zoznamu)
+      t = null; n = null; pv = null;
     } else {
-      // hraná skladba nie je v otvorenom zozname – jej poznámky (podľa fronty) sa ukážu aj tak
       const n0 = peekNext(), p0 = peekPrev();
       n = n0 && (!t || n0.id !== t.id) ? n0 : null; pv = p0 && (!t || p0.id !== t.id) ? p0 : null;
     }
-    let listKeys = byOpen ? srcNoteKeys(OPEN.key) : (current() ? srcNoteKeys() : []);
-    // hrá hudba z iného zoznamu – pridáme aj poznámku zoznamu, z ktorého hrá
-    if (byOpen && openIdx < 0 && current()) listKeys = listKeys.concat(srcNoteKeys().filter(k => !listKeys.includes(k)));
+    const listKeys = byOpen ? srcNoteKeys(OPEN.key) : (current() ? srcNoteKeys() : []);
+    // otvorený zoznam bez hranej skladby: poznámky jeho skladieb
+    let openTracks = [];
+    if (byOpen && openIdx < 0 && S.prefs.noteAuto) {
+      const seen = new Set();
+      openTracks = OPEN.ids.map((id, i) => [T(id), i]).filter(([x]) => x && x.note && !seen.has(x.id) && seen.add(x.id)).slice(0, 40);
+      const need = openTracks.map(([x]) => x).filter(x => !noteCache.has(x.id) && !NOTE_TRIED.has(x.id));
+      if (need.length) { need.forEach(x => NOTE_TRIED.add(x.id)); Promise.all(need.map(x => loadNote(x.id))).then(renderNote); }
+    }
+    const openHtml = openTracks.map(([x, i]) => { const h = noteCache.get(x.id) || ''; return h ? `<section class="note-sec note-sec-track" data-note-sec="t${x.id}">
+        <div class="note-sec-head"><span class="note-sec-label">${i + 1}.</span><span class="note-sec-title text-truncate"><b>${esc(x.title)}</b>${x.artist ? `<span class="text-body-secondary"> · ${esc(x.artist)}</span>` : ''}</span>
+          <button type="button" class="btn btn-icon btn-sm note-sec-edit" data-note-edit="${x.id}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button></div>
+        <div class="note-sec-body">${h}</div></section>` : ''; }).join('');
     const noteOf = (x) => x && x.note ? noteCache.get(x.id) || '' : '';
     const curHtml = S.prefs.noteAuto ? noteOf(t) : '';
     const nextHtml = S.prefs.noteNext ? noteOf(n) : '';
@@ -3556,12 +3568,12 @@
     const lyr = t && t.lyrics && S.prefs.lyricsAuto ? lyrCache.get(t.id) : null;
     if (t && t.lyrics && S.prefs.lyricsAuto && !lyrCache.has(t.id) && !NOTE_TRIED.has('l' + t.id)) { NOTE_TRIED.add('l' + t.id); loadLyrics(t.id).then(renderNote); }
     const lyrHtml = lyr && lyr.lines.length ? lyricsHtml(lyr) : '';
-    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml || listKeys.length);
+    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml || listKeys.length || openHtml);
     // poznámky predchádzajúcej, hranej a nasledujúcej skladby sú pod sebou – všetko naraz, prehľadne
     const sec = (k, label, icon, x, html) => {
       if (!x && (k !== 'next' || !t)) return '';
       const head = x ? `<b>${esc(x.title)}</b>${x.artist ? `<span class="text-body-secondary"> · ${esc(x.artist)}</span>` : ''}` : '<span class="text-body-secondary">—</span>';
-      const bodyHtml = !x ? (byOpen && openIdx >= 0 ? '<div class="note-empty text-body-secondary">Toto je posledná skladba v tomto zozname.</div>' : `<div class="note-empty text-body-secondary">Po tejto skladbe už nič nehrá (koniec fronty: ${esc(END_ACTIONS[S.prefs.endAction] || '')}).</div>`)
+      const bodyHtml = !x ? (byOpen ? '<div class="note-empty text-body-secondary">Toto je posledná skladba v tomto zozname.</div>' : `<div class="note-empty text-body-secondary">Po tejto skladbe už nič nehrá (koniec fronty: ${esc(END_ACTIONS[S.prefs.endAction] || '')}).</div>`)
         : html || `<div class="note-empty text-body-secondary">Bez poznámky · <button type="button" class="btn btn-sm btn-link p-0 align-baseline" data-note-edit="${x.id}">pridať</button></div>`;
       return `<section class="note-sec note-sec-${k}${html ? '' : ' is-empty'}" data-note-sec="${k}">
         <div class="note-sec-head"><span class="note-sec-label"><i class="bi ${icon}"></i> ${label}</span><span class="note-sec-title text-truncate">${head}</span>
@@ -3571,8 +3583,8 @@
     const lks = listKeys, listHtml = lks.length ? 'x' : '';
     const listSec = lks.map(lk => `<section class="note-sec note-sec-list" data-note-sec="list"><div class="note-sec-head"><span class="note-sec-label"><i class="bi ${lk[0] === 'f' ? 'bi-folder2-open' : lk[0] === 's' ? 'bi-magic' : 'bi-collection-play'}"></i> ${lk[0] === 'f' ? 'Zložka' : 'Playlist'}</span><span class="note-sec-title text-truncate"><b>${esc(itemName(lk))}</b></span>
         <button type="button" class="btn btn-icon btn-sm note-sec-edit" data-item-note="${esc(lk)}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button></div><div class="note-sec-body">${itemNote(lk)}</div></section>`).join('');
-    const notesAny = !!(curHtml || nextHtml || prevHtml || listHtml);
-    const notesHtml = listSec + (S.prefs.noteNext ? sec('prev', 'Predtým', 'bi-skip-start-fill', pv, prevHtml) : '')
+    const notesAny = !!(curHtml || nextHtml || prevHtml || listHtml || openHtml);
+    const notesHtml = listSec + openHtml + (S.prefs.noteNext ? sec('prev', 'Predtým', 'bi-skip-start-fill', pv, prevHtml) : '')
       + (S.prefs.noteAuto ? sec('cur', 'Teraz', 'bi-play-fill', t, curHtml) : '')
       + (S.prefs.noteNext ? sec('next', 'Nasleduje', 'bi-skip-end-fill', n, nextHtml) : '');
     let tab = NOTE_UI.manual ? NOTE_UI.tab : (notesAny ? 'notes' : 'lyr');
