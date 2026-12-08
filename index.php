@@ -66,6 +66,14 @@ page_head('Prehrávač', 'app-page');
         <i class="bi bi-search"></i>
         <input type="search" id="search" class="form-control" placeholder="Hľadať skladby, interpretov, albumy…" autocomplete="off" aria-label="Hľadať">
       </div>
+      <div class="top-state" id="top-state" data-st="stop" role="status" aria-live="polite">
+        <button type="button" class="ts-play" id="ts-play" aria-label="Prehrať / pozastaviť"><i class="bi bi-play-fill"></i></button>
+        <button type="button" class="ts-main" data-action="go-source" title="Prejsť na zoznam, z ktorého hrá hudba">
+          <span class="ts-badge"><span class="ts-dot"></span><span class="ts-label">Zastavené</span></span>
+          <span class="ts-text"><b class="ts-title">Nič nehrá</b><small class="ts-src"></small></span>
+          <span class="ts-time"></span>
+        </button>
+      </div>
       <button class="btn btn-icon" data-action="equalizer" title="Ekvalizér (E)" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical fs-5"></i></button>
       <button class="btn btn-icon d-none d-md-inline-flex" data-action="cmdk" title="Rýchle príkazy (Ctrl+K)" aria-label="Rýchle príkazy"><i class="bi bi-command fs-5"></i></button>
       <a href="#offline" class="net-badge" id="net-badge" hidden title="Offline režim"><i class="bi bi-wifi-off"></i><span class="d-none d-sm-inline"> Offline</span><span class="nb-pending" id="nb-pending"></span></a>

@@ -842,6 +842,7 @@
 
   // ------------------------------------------------------------------ UI prehrávača
   function updateNowPlaying() {
+    topState();
     const t = current();
     const title = t ? t.title : 'Nič nehrá';
     const artist = t ? (t.artist || 'Neznámy interpret') + (t.album ? ' · ' + t.album : '') : 'Vyberte skladbu';
@@ -916,6 +917,40 @@
     }
   }
 
+  // ------------------------------------------------------------------ jasný stav prehrávača v hornej lište
+  const TS = { waiting: false, error: false, sec: -1 };
+  function topState() {
+    const box = $('#top-state'); if (!box) return;
+    const t = current();
+    let st, label;
+    if (!t) { st = 'stop'; label = 'Zastavené'; }
+    else if (TS.error) { st = 'err'; label = 'Chyba'; }
+    else if (!audio.paused && (TS.waiting || audio.readyState < 3)) { st = 'load'; label = 'Načítava'; }
+    else if (!audio.paused) { st = 'play'; label = 'Hrá'; }
+    else if (audio.currentTime < 0.05 || audio.ended) { st = 'stop'; label = 'Zastavené'; }
+    else { st = 'pause'; label = 'Pozastavené'; }
+    if (box.dataset.st !== st) {
+      box.dataset.st = st;
+      $('.ts-label', box).textContent = label;
+      $('#ts-play').innerHTML = `<i class="bi ${audio.paused ? 'bi-play-fill' : 'bi-pause-fill'}"></i>`;
+      $('#ts-play').setAttribute('aria-label', audio.paused ? 'Prehrať' : 'Pozastaviť');
+    }
+    const title = t ? (t.title + (t.artist ? ' – ' + t.artist : '')) : 'Nič nehrá';
+    if ($('.ts-title', box).textContent !== title) $('.ts-title', box).textContent = title;
+    const src = t && S.context ? 'z: ' + S.context : '';
+    if ($('.ts-src', box).textContent !== src) $('.ts-src', box).textContent = src;
+    const d = audio.duration, c = audio.currentTime;
+    const tm = t ? fmtTime(c) + (isFinite(d) && d > 0 ? ' / ' + fmtTime(d) : '') : '';
+    if ($('.ts-time', box).textContent !== tm) $('.ts-time', box).textContent = tm;
+    box.title = t ? `${label}: ${title}${S.context ? ' (z: ' + S.context + ')' : ''}` : 'Nič nehrá';
+  }
+  ['play', 'pause', 'ended', 'loadstart', 'emptied', 'seeked', 'loadedmetadata'].forEach(ev => audio.addEventListener(ev, () => { if (ev === 'loadstart') TS.error = false; topState(); }));
+  audio.addEventListener('waiting', () => { TS.waiting = true; topState(); });
+  audio.addEventListener('playing', () => { TS.waiting = false; TS.error = false; topState(); });
+  audio.addEventListener('canplay', () => { TS.waiting = false; topState(); });
+  audio.addEventListener('error', () => { if (audio.getAttribute('src')) { TS.error = true; topState(); } });
+  audio.addEventListener('timeupdate', () => { const s0 = Math.floor(audio.currentTime); if (s0 !== TS.sec) { TS.sec = s0; topState(); } });
+  $('#ts-play').addEventListener('click', () => toggle());
   audio.addEventListener('play', () => { updateButtons(); ensureEq(); if (window.PlayerAudio) window.PlayerAudio.kick(); });
   audio.addEventListener('pause', () => { updateButtons(); saveState(); });
   audio.addEventListener('volumechange', updateButtons);
