@@ -1960,14 +1960,65 @@
   }
 
   // ------------------------------------------------------------------ zdieľanie odkazom
+  const SH_DAYS = [[1, '1 deň'], [7, '7 dní'], [30, '30 dní'], [365, '1 rok'], [0, 'Bez obmedzenia']];
+  const shDaysSel = (id, sel) => `<select class="form-select form-select-sm" id="${id}" data-native>${SH_DAYS.map(([v, l]) => `<option value="${v}"${v === sel ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  /** Riadok existujúceho odkazu: kopírovať, upraviť (platnosť od teraz, sťahovanie), zrušiť. */
+  function shareRowHtml(x, showName) {
+    const exp = +x.expired ? '<span class="text-danger">vypršal</span>' : x.expires_at ? 'platí do ' + esc(new Date(x.expires_at.replace(' ', 'T')).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : 'bez obmedzenia';
+    return `<li class="list-group-item sh-row" data-sh="${esc(x.token)}">
+      <div class="d-flex justify-content-between gap-2 align-items-center">
+        <div class="overflow-hidden">${showName ? `<i class="bi ${x.kind === 'playlist' ? 'bi-music-note-list' : 'bi-music-note'}"></i> ${esc(x.name || '(zmazané)')}` : `<span class="font-monospace small text-truncate d-block">${esc(x.url.replace(/^https?:\/\//, ''))}</span>`}
+          <div class="small text-body-secondary">${exp} · zobrazení ${x.views}${+x.allow_download ? ' · so sťahovaním' : ''} · vytvorený ${esc(new Date(x.created_at.replace(' ', 'T')).toLocaleDateString('sk-SK'))}</div></div>
+        <div class="d-flex gap-1 flex-shrink-0">
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-sh-copy="${esc(x.url)}" title="Kopírovať odkaz" aria-label="Kopírovať odkaz"${+x.expired ? ' disabled' : ''}><i class="bi bi-clipboard"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-sh-edit title="Upraviť platnosť a sťahovanie" aria-label="Upraviť"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-danger" data-sh-del title="Zrušiť odkaz" aria-label="Zrušiť"><i class="bi bi-trash"></i></button></div></div>
+      <div class="sh-edit row g-2 align-items-end mt-1" hidden>
+        <div class="col-6 col-sm-5"><label class="small w-100">Platnosť od teraz${shDaysSel('she-' + x.token, x.expires_at ? 30 : 0)}</label></div>
+        <div class="col-6 col-sm-4"><div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="shd-${esc(x.token)}"${+x.allow_download ? ' checked' : ''}><label class="form-check-label small" for="shd-${esc(x.token)}">Povoliť stiahnutie</label></div></div>
+        <div class="col-12 col-sm-3"><button type="button" class="btn btn-sm btn-primary w-100" data-sh-save>Uložiť</button></div></div></li>`;
+  }
+  /** Ovládanie zoznamu odkazov (v Nastaveniach aj v okne Zdieľať). */
+  function bindShareList(box, reload) {
+    box.onclick = async (e) => {
+      const row = e.target.closest('.sh-row'); if (!row) return;
+      const token = row.dataset.sh;
+      const cp = e.target.closest('[data-sh-copy]');
+      if (cp) { navigator.clipboard.writeText(cp.dataset.shCopy).then(() => P.toast('Odkaz skopírovaný', 'success'), () => P.toast(cp.dataset.shCopy, 'secondary', 8000)); return; }
+      if (e.target.closest('[data-sh-edit]')) { const ed = $('.sh-edit', row); ed.hidden = !ed.hidden; return; }
+      if (e.target.closest('[data-sh-del]')) {
+        if (!await confirmDlg('Zrušiť odkaz?', 'Kto má tento odkaz, už si skladbu ani playlist nevypočuje. Nedá sa to vrátiť.', 'Zrušiť odkaz')) return;
+        try { await P.api('share_delete', { token }, { noQueue: true }); P.toast('Odkaz zrušený'); reload(); } catch (er) { P.toast(er.message, 'danger'); }
+        return;
+      }
+      if (e.target.closest('[data-sh-save]')) {
+        try {
+          await P.api('share_update', { token, days: +$('#she-' + CSS.escape(token), row).value, download: $('#shd-' + CSS.escape(token), row).checked }, { noQueue: true });
+          P.toast('Odkaz upravený', 'success'); reload();
+        } catch (er) { P.toast(er.message, 'danger'); }
+      }
+    };
+  }
   async function shareDialog(kind, id, name) {
     const html = `<div class="share-dlg">
-      <p class="small text-body-secondary mb-2">Ktokoľvek s odkazom si ${kind === 'playlist' ? 'playlist' : 'skladbu'} „${esc(name)}“ vypočuje aj bez účtu. Odkaz môžete kedykoľvek zrušiť v Nastaveniach.</p>
-      <div class="row g-2 mb-2"><div class="col-7"><label class="small w-100">Platnosť<select class="form-select form-select-sm" id="sh-days"><option value="1">1 deň</option><option value="7" selected>7 dní</option><option value="30">30 dní</option><option value="365">1 rok</option><option value="0">Bez obmedzenia</option></select></label></div>
+      <p class="small text-body-secondary mb-2">Ktokoľvek s odkazom si ${kind === 'playlist' ? 'playlist' : 'skladbu'} „${esc(name)}“ vypočuje aj bez účtu. Odkazy môžete kedykoľvek upraviť alebo zrušiť – tu alebo v Nastaveniach.</p>
+      <div id="sh-existing"></div>
+      <h3 class="h6 mt-2">Nový odkaz</h3>
+      <div class="row g-2 mb-2"><div class="col-7"><label class="small w-100">Platnosť${shDaysSel('sh-days', 7)}</label></div>
       <div class="col-5 d-flex align-items-end"><div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="sh-dl"><label class="form-check-label small" for="sh-dl">Povoliť stiahnutie</label></div></div></div>
       <div id="sh-result"></div>
       <button type="button" class="btn btn-primary w-100" id="sh-create"><i class="bi bi-link-45deg"></i> Vytvoriť odkaz</button></div>`;
     const pr = dialog({ title: '🔗 Zdieľať odkazom', html });
+    const ex = $('#sh-existing');
+    const loadMine = async () => {
+      try {
+        const r = await P.api('shares', undefined, { noQueue: true });
+        const mine = (r.shares || []).filter(x => x.kind === kind && +x.ref_id === +id);
+        ex.innerHTML = mine.length ? `<h3 class="h6">Existujúce odkazy (${mine.length})</h3><ul class="list-group mb-2">${mine.map(x => shareRowHtml(x, false)).join('')}</ul>` : '';
+      } catch (e) { ex.innerHTML = ''; }
+    };
+    bindShareList(ex, loadMine);
+    loadMine();
     $('#sh-create').onclick = async () => {
       try {
         const r = await P.api('share_create', { kind, id, days: +$('#sh-days').value, download: $('#sh-dl').checked }, { noQueue: true });
@@ -1977,6 +2028,7 @@
         $('#sh-copy').onclick = () => { navigator.clipboard.writeText(r.url).then(() => P.toast('Odkaz skopírovaný', 'success'), () => {}); };
         const nb = $('#sh-native'); if (nb) nb.onclick = () => navigator.share({ title: name, url: r.url }).catch(() => {});
         navigator.clipboard && navigator.clipboard.writeText(r.url).then(() => P.toast('Odkaz vytvorený a skopírovaný', 'success'), () => {});
+        loadMine();
       } catch (e) { P.toast(e.message, 'danger'); }
     };
     return pr;
@@ -1985,15 +2037,9 @@
     const box = $('#share-list', view); if (!box) return;
     let r; try { r = await P.api('shares'); } catch (e) { box.innerHTML = `<li class="list-group-item small text-body-secondary">${esc(e.message)}</li>`; return; }
     if (!r.enabled) { box.innerHTML = '<li class="list-group-item small text-body-secondary">Zdieľanie odkazom vypol administrátor.</li>'; return; }
-    box.innerHTML = r.shares.length ? r.shares.map(x => `<li class="list-group-item">
-      <div class="d-flex justify-content-between gap-2 align-items-center">
-        <div class="overflow-hidden"><i class="bi ${x.kind === 'playlist' ? 'bi-music-note-list' : 'bi-music-note'}"></i> ${esc(x.name || '(zmazané)')}
-          <div class="small text-body-secondary">${+x.expired ? '<span class="text-danger">vypršal</span>' : x.expires_at ? 'do ' + esc(x.expires_at.slice(0, 16)) : 'bez obmedzenia'} · zobrazení ${x.views}${+x.allow_download ? ' · so sťahovaním' : ''}</div></div>
-        <div class="d-flex gap-1 flex-shrink-0">${+x.expired ? '' : `<button class="btn btn-sm btn-outline-secondary" data-sh-copy="${esc(x.url)}" aria-label="Kopírovať odkaz"><i class="bi bi-clipboard"></i></button>`}
-          <button class="btn btn-sm btn-outline-danger" data-sh-del="${esc(x.token)}" aria-label="Zrušiť"><i class="bi bi-x-lg"></i></button></div></div></li>`).join('')
+    box.innerHTML = r.shares.length ? r.shares.map(x => shareRowHtml(x, true)).join('')
       : '<li class="list-group-item small text-body-secondary">Zatiaľ ste nič nezdieľali. Odkaz vytvoríte v menu <i class="bi bi-three-dots-vertical"></i> pri skladbe alebo pri playliste.</li>';
-    $$('[data-sh-copy]', box).forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.shCopy).then(() => P.toast('Odkaz skopírovaný', 'success'), () => {}));
-    $$('[data-sh-del]', box).forEach(b => b.onclick = async () => { await P.api('share_delete', { token: b.dataset.shDel }, { noQueue: true }); loadShares(view); });
+    bindShareList(box, () => loadShares(view));
   }
 
   // ------------------------------------------------------------------ stiahnutie ZIP (hudba + .m3u8)

@@ -361,6 +361,15 @@ try {
             $rows = array_map(fn($r) => $r + ['url' => share_public_url($r['token'])], $st->fetchAll());
             json_out(['shares' => $rows, 'enabled' => shares_enabled()]);
 
+        case 'share_update':
+            // zmena platnosti (od teraz) a povolenia sťahovania existujúceho odkazu
+            need_post($method);
+            $days = (int)($input['days'] ?? 7);
+            $st = db()->prepare('UPDATE ' . t('shares') . ' SET allow_download = ?, expires_at = '
+                . ($days > 0 ? 'NOW() + INTERVAL ' . min(3650, max(1, $days)) . ' DAY' : 'NULL') . ' WHERE token = ? AND user_id = ?');
+            $st->execute([!empty($input['download']) ? 1 : 0, (string)($input['token'] ?? ''), $uid]);
+            json_out(['ok' => true]);
+
         case 'share_delete':
             need_post($method);
             db()->prepare('DELETE FROM ' . t('shares') . ' WHERE token = ? AND user_id = ?')->execute([(string)($input['token'] ?? ''), $uid]);
