@@ -606,6 +606,7 @@
   // ------------------------------------------------------------------ stavový pás (základné nastavenia vždy na očiach)
   const END_SHORT = { stop: 'zastaviť', repeat: 'znova od začiatku', library: 'knižnica', similar: 'podobné', random: 'náhodné', favorites: 'obľúbené', unplayed: 'nepočúvané' };
   const statusHtml = () => `
+    <button type="button" class="st-chip on" data-action="karaoke-off" data-st="kara" title="Ťuknutím vypnete karaoke" hidden><i class="bi bi-mic-mute"></i> Karaoke: <b>vypnúť</b></button>
     <button type="button" class="st-chip st-src" data-action="go-source" data-st="src" hidden title="Prejsť na zoznam, z ktorého hrá hudba"><i class="bi bi-music-note-list"></i><span class="st-k">Hrá z:</span> <b></b></button>
     <div class="dropup st-wrap"><button type="button" class="st-chip" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' data-st="after" title="Čo sa stane po skončení skladby"><i class="bi"></i><span class="st-k">Po skladbe:</span> <b></b></button><ul class="dropdown-menu shadow after-menu"></ul></div>
     <button type="button" class="st-chip" data-action="repeat" data-st="repeat" title="Opakovanie (R)"><i class="bi"></i><span class="st-k">Opakovanie:</span> <b></b></button>
@@ -2134,7 +2135,7 @@
         ...(t.note ? [it('note-view', 'bi-journal-text', 'Zobraziť poznámku')] : []),
         it('notes', 'bi-journal-richtext', t.note ? 'Upraviť poznámky' : 'Pridať poznámky'),
         it('lyrics', 'bi-music-note-list', t.lyrics ? 'Upraviť text piesne' : 'Pridať text piesne'),
-        it('karaoke', 'bi-mic', 'Karaoke (bez spevu + text)')]],
+        KARA.on ? it('karaoke-stop', 'bi-mic-mute', 'Vypnúť karaoke') : it('karaoke', 'bi-mic', 'Karaoke (bez spevu + text)')]],
       ['book', 'bi-book', 'Audiokniha a záložky', [
         it('book', t.book ? 'bi-toggle-on' : 'bi-toggle-off', t.book ? 'Režim audioknihy: zapnutý' : 'Režim audioknihy (pamätať pozíciu)'),
         it('marks', 'bi-bookmark', 'Záložky a kapitoly' + (t.marks && t.marks.length ? ` (${t.marks.length})` : '')),
@@ -2152,7 +2153,7 @@
     if (plOf && plOf.shared && !plOf.canEdit) groups.splice(groups.findIndex(g => g[0] === 'pl'), 1);
     if (t.foreign) {
       // skladba iného používateľa (zo spoločného playlistu): len počúvanie, text, offline, stiahnutie
-      const keep = { go: ['artist', 'album'], notes: ['karaoke'], file: ['offline', 'download'], pl: ['pl-remove'] };
+      const keep = { go: ['artist', 'album'], notes: ['karaoke', 'karaoke-stop'], file: ['offline', 'download'], pl: ['pl-remove'] };
       for (let k = groups.length - 1; k >= 0; k--) {
         const g = groups[k], allow = keep[g[0]];
         if (!allow) { groups.splice(k, 1); continue; }
@@ -2230,6 +2231,7 @@
       case 'mark-add': addMark(t); break;
       case 'bpm': analyzeBpm([t]); break;
       case 'karaoke': openKaraoke(t); break;
+      case 'karaoke-stop': setKaraoke(false); P.toast('Karaoke vypnuté'); break;
       case 'dupes': location.hash = '#dupes/' + t.id; break;
       case 'share': shareDialog('track', t.id, t.title); break;
       case 'offline': if (OFF.has(t.id)) OFF.remove([t.id]); else OFF.save([t]); break;
