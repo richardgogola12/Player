@@ -2945,7 +2945,7 @@
   // ------------------------------------------------------------------ router a pohľady
   const route = { name: '', arg: '' };
   let currentList = [];
-  let lastList = { ids: [], title: '' }, prevRouteName = '';
+  let lastList = (() => { try { return JSON.parse(sessionStorage.getItem('player.lastList')) || { ids: [], title: '' }; } catch (e) { return { ids: [], title: '' }; } })(), prevRouteName = '', LAST_HASH = location.hash;
   const visibleTrackIds = () => currentList.map(t => t.id);
   let viewTitle = '';
   const currentViewTitle = () => viewTitle;
@@ -2997,7 +2997,11 @@
     if (!S.loaded) return;
     const view = $('#view');
     const q = $('#search').value.trim();
-    if (currentList.length && prevRouteName !== 'notes') lastList = { ids: currentList.map(t => t.id), title: viewTitle || '' };
+    if (currentList.length && prevRouteName !== 'notes') {
+      lastList = { ids: currentList.map(t => t.id), title: viewTitle || '', hash: LAST_HASH, kicker: ({ playlist: 'Playlist', folder: 'Zložka', smart: 'Inteligentný playlist', album: 'Album', artist: 'Interpret', genre: 'Žáner', favorites: '', recent: '', library: '' })[prevRouteName] || '' };
+      try { sessionStorage.setItem('player.lastList', JSON.stringify(lastList)); } catch (e) { /* ignore */ }
+    }
+    LAST_HASH = location.hash;
     prevRouteName = route.name;
     currentList = [];
     const searching = q && !['upload', 'settings', 'queue', 'more', 'visualizer'].includes(route.name);
@@ -3209,22 +3213,34 @@
     notes(view) {
       // poradie poznámok: ako hrá fronta / ako v naposledy otvorenom zozname / interpret / názov
       const all = S.tracks.filter(t => t.note);
-      const mode = ['play', 'list', 'artist', 'title'].includes(S.prefs.noteOrder) ? S.prefs.noteOrder : 'play';
+      const mode = ['play', 'list', 'open', 'artist', 'title'].includes(S.prefs.noteOrder) ? S.prefs.noteOrder : 'play';
       const byOrder = (ids) => { const seen = new Set(), out = []; ids.forEach(id => { const t = T(id); if (t && t.note && !seen.has(id)) { seen.add(id); out.push(t); } }); return out; };
-      let list, src = '';
-      if (mode === 'play' && S.queue.length) {
+      let list, src = '', head = '';
+      if (mode === 'open') {
+        // len otvorený zoznam (playlist, zložka, album…): poznámky zoznamu a jeho zložiek, potom poznámky jeho skladieb
+        list = lastList.ids.length ? byOrder(lastList.ids) : [];
+        const m = (lastList.hash || '').match(/^#(playlist|folder|smart)\/(.+)$/);
+        if (m) {
+          const k = { playlist: 'p', folder: 'f', smart: 's' }[m[1]] + ':' + decodeURIComponent(m[2]);
+          const fid = k[0] === 'f' ? (folders().find(x => x.id === k.slice(2)) || {}).parent : folderOf(k);
+          const keys = (fid ? folderPath(fid).map(f => 'f:' + f.id) : []).concat([k]);
+          head = keys.filter(x => itemNote(x)).map(x => `<div class="small text-body-secondary mt-2"><i class="bi ${x[0] === 'f' ? 'bi-folder2-open' : 'bi-collection-play'}"></i> ${x[0] === 'f' ? 'Zložka' : 'Playlist'} <b>${esc(itemName(x))}</b></div>` + itemNoteBlock(x)).join('');
+        }
+        src = lastList.ids.length || lastList.hash ? `len otvorený zoznam${lastList.title ? ': ' + (lastList.kicker ? lastList.kicker + ' ' : '') + '„' + lastList.title + '“' : ''}` : 'najprv otvorte zoznam (playlist, zložku, album…)';
+        if (lastList.hash) head = `<a class="btn btn-sm btn-outline-secondary btn-pill mb-2" href="${esc(lastList.hash)}"><i class="bi bi-arrow-left"></i> Späť na ${esc(lastList.title || 'zoznam')}</a>` + head;
+      } else if (mode === 'play' && S.queue.length) {
         // od práve hranej skladby ďalej, potom tie, čo už hrali
         const q = S.qi >= 0 ? S.queue.slice(S.qi).concat(S.queue.slice(0, S.qi)) : S.queue;
         list = byOrder(q); src = S.context ? `podľa toho, čo hrá: ${S.context}` : 'podľa poradia vo fronte';
       } else if ((mode === 'play' || mode === 'list') && lastList.ids.length) {
         list = byOrder(lastList.ids); src = `podľa zoznamu ${lastList.title ? '„' + lastList.title + '“' : ''}`.trim();
       }
-      if (list) { const inList = new Set(list.map(t => t.id)); const rest = sortTracks(all.filter(t => !inList.has(t.id)), 'artist'); list = list.concat(rest); }
+      if (mode === 'open') { /* bez ostatných skladieb */ } else if (list) { const inList = new Set(list.map(t => t.id)); const rest = sortTracks(all.filter(t => !inList.has(t.id)), 'artist'); list = list.concat(rest); }
       else { list = sortTracks(all, mode === 'title' ? 'title' : 'artist'); src = mode === 'title' ? 'podľa názvu' : 'podľa interpreta'; }
       viewTitle = 'Poznámky'; currentList = list;
       const sel = `<label class="small d-inline-flex align-items-center gap-2 mb-2">Poradie<select class="form-select form-select-sm w-auto" data-pref="noteOrder" data-rerender>
-        <option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="list">Podľa naposledy otvoreného zoznamu</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>`;
-      view.innerHTML = headerHtml({ title: 'Poznámky', sub: `${list.length} ${plural(list.length, 'skladba má', 'skladby majú', 'skladieb má')} poznámky · ${esc(src)}` }) + sel + '<div id="list"></div>';
+        <option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="open">Len to, čo mám otvorené (zložka, playlist, album…)</option><option value="list">Najprv otvorený zoznam, potom ostatné</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>`;
+      view.innerHTML = headerHtml({ title: 'Poznámky', sub: `${list.length} ${plural(list.length, 'skladba má', 'skladby majú', 'skladieb má')} poznámky · ${esc(src)}` }) + sel + head + '<div id="list"></div>';
       bindPrefs(view);
       trackList($('#list', view), list, { context: 'Poznámky', empty: '<div class="empty"><i class="bi bi-journal-richtext"></i><p>Ku každej skladbe si môžete písať poznámky s obrázkami – v menu <i class="bi bi-three-dots-vertical"></i> pri skladbe zvoľte „Pridať poznámky“.</p></div>' });
     },
@@ -5120,7 +5136,7 @@
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-list" data-pref="noteList"><label class="form-check-label" for="pf-note-list"><i class="bi bi-collection-play"></i> Zobraziť poznámku playlistu, z ktorého hrá hudba</label></div>
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-listf" data-pref="noteListF"><label class="form-check-label" for="pf-note-listf"><i class="bi bi-folder2-open"></i> Zobraziť poznámku zložky, z ktorej hrá hudba</label></div>
             <div class="form-check form-switch ms-4"><input class="form-check-input" type="checkbox" id="pf-note-listup" data-pref="noteListUp"><label class="form-check-label" for="pf-note-listup">aj nadradených zložiek (zložka, v ktorej je hraný playlist alebo zložka)</label></div>
-            <label class="small w-100 mt-2">Poradie na stránke Poznámky<select class="form-select form-select-sm" data-pref="noteOrder"><option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="list">Podľa naposledy otvoreného zoznamu</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>
+            <label class="small w-100 mt-2">Poradie na stránke Poznámky<select class="form-select form-select-sm" data-pref="noteOrder"><option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="open">Len to, čo mám otvorené (zložka, playlist, album…)</option><option value="list">Najprv otvorený zoznam, potom ostatné</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>
             <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#notes"><i class="bi bi-journal-richtext"></i> Všetky poznámky</a>
           </div></div>
         </div></section>
