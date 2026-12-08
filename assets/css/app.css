@@ -1074,10 +1074,20 @@ button.cbx.cbx-open { border-color: var(--bs-primary); box-shadow: 0 0 0 .2rem r
 @media (max-width: 575.98px) { .top-state { flex: 0 0 auto; max-width: none; } .ts-text, .ts-time { display: none; } .top-state .ts-main { padding: 0 .55rem 0 .3rem; } }
 @media (max-width: 575.98px) { .ts-label { display: none; } .top-state .ts-main { padding: 0 .5rem 0 .35rem; } .top-state .ts-play { flex-basis: 34px; width: 34px; height: 34px; } }
 
+/* údaje v zozname skladieb: skryť / skrátiť / celé (Nastavenia → Vzhľad) */
+.tr-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-sub .tf + .tf::before { content: ' · '; }
+.tr-album { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-f-artist="hide"] .tf-artist, [data-f-album="hide"] .tf-album, [data-f-genre="hide"] .tf-genre, [data-f-year="hide"] .tf-year, [data-f-track="hide"] .tf-track { display: none !important; }
+@media (min-width: 768px) { .tr-sub > .tf-album:first-child + .tf::before { content: ''; } }
+[data-f-title="wrap"] .track-row .tr-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+[data-f-artist="wrap"] .tr-sub, [data-f-album="wrap"] .tr-sub, [data-f-genre="wrap"] .tr-sub, [data-f-year="wrap"] .tr-sub, [data-f-track="wrap"] .tr-sub { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+[data-f-album="wrap"] .tr-album { white-space: normal; overflow-wrap: anywhere; }
+[data-f-album="hide"] .tr-album { visibility: hidden; }
+.tr-sub .tf { white-space: nowrap; }
+[data-f-artist="wrap"] .tr-sub .tf-artist, [data-f-album="wrap"] .tr-sub .tf-album, [data-f-genre="wrap"] .tr-sub .tf-genre { white-space: normal; }
+
 /* celé názvy na viac riadkov (Nastavenia → Vzhľad → Dlhé názvy) */
-[data-wrap="lists"] .track-row .tr-title, [data-wrap="lists"] .track-row .tr-sub, [data-wrap="lists"] .track-row .tr-album,
-[data-wrap="all"] .track-row .tr-title, [data-wrap="all"] .track-row .tr-sub, [data-wrap="all"] .track-row .tr-album { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-[data-wrap="lists"] .track-row .tr-title, [data-wrap="all"] .track-row .tr-title { line-height: 1.25; }
 [data-wrap="all"] .tree-side .tree-row, [data-wrap="all"] .tree-name b, [data-wrap="all"] .tree-name small,
 [data-wrap="all"] .sidebar .nav-link .lbl, [data-wrap="all"] .note-sec-title, [data-wrap="all"] .ts-title,
 [data-wrap="all"] #pb-title, [data-wrap="all"] #pb-artist, [data-wrap="all"] .ctx-head, [data-wrap="all"] .vh-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }

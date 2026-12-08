@@ -50,7 +50,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, notePanel: 'open', wrapNames: 'off', eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, notePanel: 'open', wrapNames: 'off', fields: { title: 'cut', artist: 'cut', album: 'cut', genre: 'hide', year: 'hide', track: 'hide' }, eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     tapWindow: 1500,
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
@@ -98,7 +98,9 @@
     const p = S.prefs, root = document.documentElement;
     root.setAttribute('data-accent', p.accent);
     root.setAttribute('data-density', p.density);
+    if (p.wrapNames === 'lists') { p.wrapNames = 'off'; ['title', 'artist', 'album'].forEach(k => { p.fields[k] = 'wrap'; }); } // staršie nastavenie
     root.setAttribute('data-wrap', p.wrapNames || 'off');
+    Object.entries(p.fields || {}).forEach(([k, v]) => root.setAttribute('data-f-' + k, v));
     root.setAttribute('data-font', p.font);
     root.setAttribute('data-vu', p.vu);
     root.classList.toggle('no-covers', !p.covers);
@@ -2917,6 +2919,15 @@
   }
   const savePlOrder = (els, attr) => { S.prefs.plOrder = els.map(n => +n.dataset[attr]); savePrefs(); };
 
+  /** Druhý riadok skladby – len údaje, ktoré nie sú v Nastaveniach skryté. */
+  function trackSub(t) {
+    const f = S.prefs.fields || {}, on = (k) => f[k] !== 'hide';
+    return [on('artist') ? `<span class="tf tf-artist">${esc(t.artist || 'Neznámy interpret')}</span>` : '',
+      on('album') && t.album ? `<span class="tf tf-album d-md-none">${esc(t.album)}</span>` : '',
+      on('genre') && t.genre ? `<span class="tf tf-genre">${esc(t.genre)}</span>` : '',
+      on('year') && t.year ? `<span class="tf tf-year">${t.year}</span>` : '',
+      on('track') && t.track_no ? `<span class="tf tf-track">č. ${t.track_no}</span>` : ''].join('');
+  }
   function trackRowHtml(t, i, opts) {
     const cur = current();
     const unsupported = !canPlay(t);
@@ -2925,8 +2936,8 @@
       <div class="tr-num">${opts.numbers ? (opts.numbers === 'track' ? (t.track_no || '–') : i + 1) : ''}<i class="bi bi-play-fill"></i><span class="eq-anim"><span></span><span></span><span></span></span></div>
       <img class="tr-cover" loading="lazy" src="${esc(coverUrl(t))}" alt="">
       <div class="tr-main"><div class="tr-title text-truncate">${esc(t.title)}${t.trim ? ' <i class="bi bi-scissors tr-trim" title="Orezaná – prehráva sa ' + fmtTime(t.trim.s) + ' – ' + fmtTime(t.trim.e || t.duration) + '"></i>' : ''}${unsupported ? ' <span class="badge text-bg-warning" title="Prehliadač tento formát možno neprehrá">' + esc(t.format) + '</span>' : ''}</div>
-        <div class="tr-sub text-truncate">${esc(t.artist || 'Neznámy interpret')}<span class="d-md-none">${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>
-      <div class="tr-album d-none d-md-block text-truncate">${esc(t.album)}</div>
+        <div class="tr-sub">${trackSub(t)}</div></div>
+      <div class="tr-album d-none d-md-block"><span class="tf tf-album">${esc(t.album)}</span></div>
       ${OFF.has(t.id) ? '<i class="bi bi-cloud-check-fill tr-off" title="Uložené offline"></i>' : ''}
       ${t.note ? `<button class="btn btn-icon note-btn" data-note-open title="Zobraziť poznámku"><i class="bi bi-journal-text"></i></button>` : ''}
       ${t.id > 0 ? `<button class="btn btn-icon fav-btn${t.fav ? ' on' : ''}" data-fav aria-label="Obľúbené">${favIcon(t)}</button>` : '<span class="tr-local" title="Zo zariadenia"><i class="bi bi-hdd"></i></span>'}
@@ -5173,7 +5184,9 @@
             <div class="row g-2 mt-2">
               <div class="col-6"><label class="small w-100">Hustota zoznamov<select class="form-select form-select-sm" data-pref="density"><option value="compact">Kompaktná</option><option value="normal">Normálna</option><option value="comfortable">Vzdušná</option></select></label></div>
               <div class="col-6"><label class="small w-100">Veľkosť písma<select class="form-select form-select-sm" data-pref="font"><option value="sm">Malé</option><option value="md">Normálne</option><option value="lg">Veľké</option><option value="xl">Najväčšie</option></select></label></div>
-              <div class="col-12"><label class="small w-100">Dlhé názvy<select class="form-select form-select-sm" data-pref="wrapNames"><option value="off">Skrátiť (…) – jeden riadok</option><option value="lists">Celé, na viac riadkov – v zoznamoch skladieb</option><option value="all">Celé, na viac riadkov – všade (zoznamy, menu, playlisty, prehrávač, poznámky)</option></select></label></div>
+              <div class="col-12"><div class="small fw-semibold mt-1">Údaje v zozname skladieb</div><div class="small text-body-secondary mb-1">Pri každom údaji: skryť, skrátiť (…) na jeden riadok, alebo celé na viac riadkov.</div></div>
+              ${[['title', 'Názov'], ['artist', 'Interpret'], ['album', 'Album'], ['genre', 'Žáner'], ['year', 'Rok'], ['track', 'Číslo stopy']].map(([k, l]) => `<div class="col-6 col-md-4"><label class="small w-100">${l}<select class="form-select form-select-sm" data-pref="fields.${k}">${k === 'title' ? '' : '<option value="hide">Skryť</option>'}<option value="cut">Skrátiť (…)</option><option value="wrap">Celé – viac riadkov</option></select></label></div>`).join('')}
+              <div class="col-12"><label class="small w-100">Dlhé názvy inde (menu, strom playlistov, nadpisy, prehrávač, poznámky)<select class="form-select form-select-sm" data-pref="wrapNames"><option value="off">Skrátiť (…) – jeden riadok</option><option value="all">Celé, na viac riadkov</option></select></label></div>
               <div class="col-12"><label class="small w-100">Úvodná obrazovka<select class="form-select form-select-sm" data-pref="startView"><option value="library">Skladby</option><option value="albums">Albumy</option><option value="artists">Interpreti</option><option value="playlists">Playlisty</option><option value="favorites">Obľúbené</option><option value="recent">Nedávno hrané</option><option value="visualizer">Vizualizácia</option></select></label></div>
             </div>
             <div class="vstack gap-1 mt-3">
