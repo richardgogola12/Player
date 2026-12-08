@@ -233,10 +233,11 @@ function password_reset_request(string $login): void
     if ($ipCount >= 5 || $login === '') {
         return;
     }
-    $st = db()->prepare('SELECT id, username, email FROM ' . t('users') . ' WHERE username = ? OR email = ? LIMIT 1');
+    $st = db()->prepare('SELECT id, username, email, email_verified FROM ' . t('users') . ' WHERE username = ? OR email = ? LIMIT 1');
     $st->execute([$login, $login]);
     $u = $st->fetch();
-    if (!$u || !filter_var((string)$u['email'], FILTER_VALIDATE_EMAIL)) {
+    // len na overený e-mail (aby odkaz nešiel na adresu s preklepom)
+    if (!$u || !(int)$u['email_verified'] || !filter_var((string)$u['email'], FILTER_VALIDATE_EMAIL)) {
         db()->prepare("INSERT INTO $T (user_id, token_hash, ip, created_at, expires_at) VALUES (NULL, ?, ?, NOW(), NOW())")
             ->execute([hash('sha256', random_bytes(16)), client_ip()]);
         return;

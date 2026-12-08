@@ -49,7 +49,7 @@ function upload_limit_bytes(): int
 }
 
 /** Doplňujúce údaje skladby: vyrovnanie hlasitosti a text (s = synchronizovaný .lrc, t = obyčajný text). */
-const TRACK_META_COLS = "m.gain AS m_gain, CASE WHEN m.lyrics IS NULL OR m.lyrics = '' THEN NULL WHEN m.lyrics REGEXP '\\\\[[0-9]+:[0-9]' THEN 's' ELSE 't' END AS has_lyrics, tt.start_at AS tr_s, tt.end_at AS tr_e, tt.fade_in AS tr_fi, tt.fade_out AS tr_fo";
+const TRACK_META_COLS = "m.gain AS m_gain, CASE WHEN m.lyrics IS NULL OR m.lyrics = '' THEN NULL WHEN m.lyrics REGEXP '\\\\[[0-9]+:[0-9]' THEN 's' ELSE 't' END AS has_lyrics, tt.start_at AS tr_s, tt.end_at AS tr_e, tt.fade_in AS tr_fi, tt.fade_out AS tr_fo, x.rating AS x_rating, x.bpm AS x_bpm, x.mkey AS x_key, x.book AS x_book, x.pos AS x_pos, x.marks AS x_marks";
 
 function track_row(array $r): array
 {
@@ -80,7 +80,59 @@ function track_row(array $r): array
             's' => (float)$r['tr_s'], 'e' => $r['tr_e'] !== null ? (float)$r['tr_e'] : null,
             'fi' => (float)$r['tr_fi'], 'fo' => (float)$r['tr_fo'],
         ] : null,
+        'rating' => !empty($r['x_rating']) ? (int)$r['x_rating'] : 0,
+        'bpm' => isset($r['x_bpm']) && $r['x_bpm'] !== null ? (float)$r['x_bpm'] : null,
+        'key' => $r['x_key'] ?? null,
+        'book' => !empty($r['x_book']),
+        'pos' => isset($r['x_pos']) && $r['x_pos'] !== null ? (float)$r['x_pos'] : null,
+        'marks' => !empty($r['x_marks']) ? (json_decode((string)$r['x_marks'], true) ?: []) : [],
     ];
+}
+
+/**
+ * Doplnkové údaje skladby: hodnotenie 0–5, BPM, tónina, režim audioknihy, uložená pozícia, záložky/kapitoly.
+ * Uloží len polia, ktoré sú v $in.
+ */
+function track_ext_save(int $id, array $in): void
+{
+    $set = [];
+    if (array_key_exists('rating', $in)) {
+        $set['rating'] = max(0, min(5, (int)$in['rating'])) ?: null;
+    }
+    if (array_key_exists('bpm', $in)) {
+        $b = (float)$in['bpm'];
+        $set['bpm'] = $b >= 30 && $b <= 300 ? round($b, 1) : null;
+    }
+    if (array_key_exists('key', $in)) {
+        $k = (string)$in['key'];
+        $set['mkey'] = preg_match('/^(1[0-2]|[1-9])[AB]$/', $k) ? $k : null;
+    }
+    if (array_key_exists('book', $in)) {
+        $set['book'] = !empty($in['book']) ? 1 : 0;
+    }
+    if (array_key_exists('pos', $in)) {
+        $p = $in['pos'];
+        $set['pos'] = $p === null || (float)$p <= 0 ? null : round(min(864000, (float)$p), 2);
+        $set['pos_at'] = date('Y-m-d H:i:s');
+    }
+    if (array_key_exists('marks', $in)) {
+        $marks = [];
+        foreach (array_slice(is_array($in['marks']) ? $in['marks'] : [], 0, 300) as $m) {
+            if (!is_array($m) || !isset($m['t'])) {
+                continue;
+            }
+            $marks[] = ['t' => round(max(0, (float)$m['t']), 2), 'l' => mb_substr(trim((string)($m['l'] ?? '')), 0, 120), 'c' => !empty($m['c']) ? 1 : 0];
+        }
+        usort($marks, fn($a, $b) => $a['t'] <=> $b['t']);
+        $set['marks'] = $marks ? json_encode($marks, JSON_UNESCAPED_UNICODE) : null;
+    }
+    if (!$set) {
+        return;
+    }
+    $cols = array_keys($set);
+    $sql = 'INSERT INTO ' . t('track_ext') . ' (track_id, ' . implode(', ', $cols) . ', updated_at) VALUES (?' . str_repeat(', ?', count($cols)) . ', NOW())
+        ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(fn($c) => "$c = VALUES($c)", $cols)) . ', updated_at = NOW()';
+    db()->prepare($sql)->execute(array_merge([$id], array_values($set)));
 }
 
 function list_tracks(int $uid): array
@@ -90,6 +142,7 @@ function list_tracks(int $uid): array
         LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id
         LEFT JOIN ' . t('track_meta') . ' m ON m.track_id = t.id
         LEFT JOIN ' . t('track_trim') . ' tt ON tt.track_id = t.id
+        LEFT JOIN ' . t('track_ext') . ' x ON x.track_id = t.id
         WHERE t.user_id = ? ORDER BY t.artist, t.album, t.track_no, t.title');
     $st->execute([$uid]);
     return array_map('track_row', $st->fetchAll());
@@ -101,7 +154,8 @@ function get_track(int $uid, int $id): array
         LEFT JOIN ' . t('favorites') . ' f ON f.track_id = t.id AND f.user_id = t.user_id
         LEFT JOIN ' . t('notes') . ' n ON n.track_id = t.id
         LEFT JOIN ' . t('track_meta') . ' m ON m.track_id = t.id
-        LEFT JOIN ' . t('track_trim') . ' tt ON tt.track_id = t.id WHERE t.id = ? AND t.user_id = ?');
+        LEFT JOIN ' . t('track_trim') . ' tt ON tt.track_id = t.id
+        LEFT JOIN ' . t('track_ext') . ' x ON x.track_id = t.id WHERE t.id = ? AND t.user_id = ?');
     $st->execute([$id, $uid]);
     $r = $st->fetch();
     if (!$r) {
@@ -148,12 +202,14 @@ function playlist_add(int $uid, int $pid, array $trackIds): int
     $st = db()->prepare('SELECT COALESCE(MAX(position), 0) FROM ' . t('playlist_tracks') . ' WHERE playlist_id = ?');
     $st->execute([$pid]);
     $pos = (int)$st->fetchColumn();
-    $check = db()->prepare('SELECT COUNT(*) FROM ' . t('tracks') . ' WHERE id = ? AND user_id = ?');
     $ins = db()->prepare('INSERT INTO ' . t('playlist_tracks') . ' (playlist_id, track_id, position) VALUES (?, ?, ?)');
     $n = 0;
+    if (!function_exists('track_access')) {
+        require_once __DIR__ . '/extra.php';
+    }
     foreach ($trackIds as $tid) {
-        $check->execute([$tid, $uid]);
-        if ($check->fetchColumn()) {
+        // vlastné skladby, alebo skladby iných členov, ktoré už sú v niektorom spoločnom playliste
+        if (track_access($uid, (int)$tid)) {
             $ins->execute([$pid, $tid, ++$pos]);
             $n++;
         }

@@ -32,7 +32,9 @@
         this.src.connect(this.rgA); this.rgA.connect(this.fadeA);
         // predzosilnenie ekvalizéra (aby zosilnené pásma neskresľovali)
         this.pre = this.ctx.createGain();
-        this.fadeA.connect(this.pre);
+        // vstup pred ekvalizérom – sem sa vkladá karaoke (potlačenie spevu)
+        this.kIn = this.ctx.createGain();
+        this.fadeA.connect(this.kIn); this.kIn.connect(this.pre);
         let node = this.pre;
         this.filters = EQ_BANDS.map((f, i) => {
           const b = this.ctx.createBiquadFilter();
@@ -45,7 +47,7 @@
           try {
             const srcB = this.ctx.createMediaElementSource(this.audioB);
             this.rgB = this.ctx.createGain(); this.fadeB = this.ctx.createGain();
-            srcB.connect(this.rgB); this.rgB.connect(this.fadeB); this.fadeB.connect(this.pre);
+            srcB.connect(this.rgB); this.rgB.connect(this.fadeB); this.fadeB.connect(this.kIn);
           } catch (e) { this.rgB = this.fadeB = null; }
         }
         this.analyser = this.ctx.createAnalyser();
@@ -67,6 +69,43 @@
         this.built = true;
       }
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
+    },
+    karaokeOn: false,
+    /**
+     * Karaoke: spev býva v strede (rovnako v ľavom aj pravom kanáli), takže rozdiel L − P ho potlačí.
+     * Basy (tiež v strede) sa vrátia cez dolnopriepustný filter, aby hudba neostala „prázdna“.
+     */
+    karaoke(on, strength = 1) {
+      if (!this.ensure()) return false;
+      const c = this.ctx;
+      if (!this.kara) {
+        const split = c.createChannelSplitter(2), l = c.createGain(), r = c.createGain(), diff = c.createGain();
+        r.gain.value = -1;
+        split.connect(l, 0); split.connect(r, 1); l.connect(diff); r.connect(diff);
+        diff.channelCount = 1; diff.channelCountMode = 'explicit';
+        const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 160;
+        diff.connect(hp);
+        const lp1 = c.createBiquadFilter(), lp2 = c.createBiquadFilter(); lp1.type = lp2.type = 'lowpass'; lp1.frequency.value = lp2.frequency.value = 160;
+        lp1.connect(lp2);
+        const wet = c.createGain(), dry = c.createGain(), out = c.createGain();
+        hp.connect(wet); lp2.connect(out); wet.connect(out);
+        this.kara = { split, lp1, wet, dry, out };
+      }
+      const k = this.kara;
+      try { this.kIn.disconnect(); } catch (e) { /* ignore */ }
+      try { k.out.disconnect(); } catch (e) { /* ignore */ }
+      if (on) {
+        k.wet.gain.value = 1;
+        this.kIn.connect(k.split); this.kIn.connect(k.lp1);
+        // „sila“ < 1 primieša trochu pôvodného zvuku (spev tichší, nie úplne preč)
+        if (strength < 1) { k.dry.gain.value = 1 - strength; this.kIn.connect(k.dry); k.dry.connect(this.pre); }
+        k.out.connect(this.pre);
+      } else {
+        try { k.dry.disconnect(); } catch (e) { /* ignore */ }
+        this.kIn.connect(this.pre);
+      }
+      this.karaokeOn = !!on;
       return true;
     }
   };

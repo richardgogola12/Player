@@ -63,9 +63,7 @@ if (!$locked && $_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $v['db_host'], (int)$v['db_port'], $v['db_name']);
             $pdo = new PDO($dsn, $v['db_user'], (string)($_POST['db_pass'] ?? ''), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            foreach (player_schema($prefix) as $sql) {
-                $pdo->exec($sql);
-            }
+            player_schema_apply($pdo, $prefix);
             $st = $pdo->prepare("SELECT COUNT(*) FROM `{$prefix}users` WHERE username = ?");
             $st->execute([$v['admin_user']]);
             if ($st->fetchColumn()) {

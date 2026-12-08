@@ -146,6 +146,18 @@ function cleanup_tasks(): array
             'preview' => fn() => ['count' => (int)db()->query('SELECT COUNT(*) FROM ' . t('password_resets') . ' WHERE created_at < NOW() - INTERVAL 7 DAY')->fetchColumn()],
             'run' => fn() => db()->exec('DELETE FROM ' . t('password_resets') . ' WHERE created_at < NOW() - INTERVAL 7 DAY'),
         ],
+        'email_tokens' => [
+            'label' => 'Staré e-mailové odkazy',
+            'desc' => 'Použité alebo expirované odkazy na overenie e-mailu a prihlásenie odkazom staršie ako 7 dní, staré značky upozornení na zablokovaný účet a neaktívne zariadenia diaľkového ovládania.',
+            'preview' => fn() => ['count' => (int)db()->query('SELECT COUNT(*) FROM ' . t('email_tokens') . ' WHERE created_at < NOW() - INTERVAL 7 DAY')->fetchColumn()
+                + (int)db()->query('SELECT COUNT(*) FROM ' . t('settings') . " WHERE k LIKE 'lock\\_notified\\_%'")->fetchColumn()
+                + (int)db()->query('SELECT COUNT(*) FROM ' . t('remote_devices') . ' WHERE seen_at < NOW() - INTERVAL 30 DAY')->fetchColumn()],
+            'run' => function () {
+                db()->exec('DELETE FROM ' . t('email_tokens') . ' WHERE created_at < NOW() - INTERVAL 7 DAY');
+                db()->prepare('DELETE FROM ' . t('settings') . " WHERE k LIKE 'lock\\_notified\\_%' AND CAST(v AS UNSIGNED) < ?")->execute([time() - 3600]);
+                db()->exec('DELETE FROM ' . t('remote_devices') . ' WHERE seen_at < NOW() - INTERVAL 30 DAY');
+            },
+        ],
         'history' => [
             'label' => 'Stará história počúvania',
             'desc' => 'Záznamy histórie staršie ako 1 rok (počty prehratí pri skladbách zostanú).',

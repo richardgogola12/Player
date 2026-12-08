@@ -11,6 +11,7 @@ require __DIR__ . '/inc/notes.php';
 require __DIR__ . '/inc/share.php';
 require __DIR__ . '/inc/covers.php';
 require __DIR__ . '/inc/export.php';
+require __DIR__ . '/inc/extra.php';
 
 $action = (string)($_GET['action'] ?? '');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -122,7 +123,7 @@ try {
         db()->prepare('UPDATE ' . t('webauthn') . ' SET sign_count = ?, last_used = NOW() WHERE id = ?')->execute([$count, $cred['id']]);
         $wa->pin();
         log_attempt('passkey', true);
-        login_user((int)$cred['user_id']);
+        login_user((int)$cred['user_id'], 'odtlačok prsta');
         json_out(['ok' => true, 'redirect' => base_path()]);
     }
 
@@ -297,6 +298,17 @@ try {
             json_out(['ok' => true]);
 
         // ----- orezanie skladby -----
+        case 'track_ext':
+            // hodnotenie, BPM/tónina, audiokniha (pozícia, záložky)
+            need_post($method);
+            $ids = isset($input['ids']) && is_array($input['ids']) ? array_slice(array_map('intval', $input['ids']), 0, 5000) : [(int)($input['id'] ?? 0)];
+            $data = array_intersect_key($input, array_flip(['rating', 'bpm', 'key', 'book', 'pos', 'marks']));
+            foreach ($ids as $id) {
+                own_track($uid, $id);
+                track_ext_save($id, $data);
+            }
+            json_out(['ok' => true]);
+
         case 'trim_save':
             // nedeštruktívne: uloží len začiatok, koniec a prechody, súbor ostane nezmenený
             need_post($method);
@@ -365,7 +377,9 @@ try {
         case 'lyrics_get':
             session_write_close();
             $id = (int)($_GET['id'] ?? 0);
-            own_track($uid, $id);
+            if (!track_access($uid, $id)) {
+                throw new HttpError('Skladba neexistuje.', 404);
+            }
             $st = db()->prepare('SELECT lyrics FROM ' . t('track_meta') . ' WHERE track_id = ?');
             $st->execute([$id]);
             json_out(['lyrics' => (string)($st->fetchColumn() ?: '')]);
@@ -600,7 +614,9 @@ try {
         case 'played':
             need_post($method);
             $id = (int)($input['id'] ?? 0);
-            own_track($uid, $id);
+            if (!track_access($uid, $id)) {
+                throw new HttpError('Skladba neexistuje.', 404);
+            }
             db()->prepare('UPDATE ' . t('tracks') . ' SET play_count = play_count + 1, last_played = NOW() WHERE id = ?')->execute([$id]);
             db()->prepare('INSERT INTO ' . t('history') . ' (user_id, track_id, played_at) VALUES (?, ?, NOW())')->execute([$uid, $id]);
             if (!empty($input['duration']) && (float)$input['duration'] > 0) {
@@ -676,7 +692,7 @@ try {
             foreach ($st->fetchAll() as $r) {
                 $notes[$r['kind'] . ':' . $r['ref']] = $r['content'];
             }
-            json_out(['playlists' => $lists, 'item_notes' => $notes ?: new stdClass()]);
+            json_out(['playlists' => $lists, 'item_notes' => $notes ?: new stdClass()] + shared_playlists_data($uid));
 
         case 'item_note_save':
             need_post($method);
@@ -730,20 +746,202 @@ try {
 
         case 'playlist_add':
             need_post($method);
-            $pid = own_playlist($uid, (int)($input['id'] ?? 0));
+            $pid = edit_playlist($uid, (int)($input['id'] ?? 0));
             $added = playlist_add($uid, $pid, array_map('intval', (array)($input['track_ids'] ?? [])));
             json_out(['added' => $added]);
 
         case 'playlist_set':
             // Uloží celé poradie skladieb (preusporiadanie / odstránenie).
             need_post($method);
-            $pid = own_playlist($uid, (int)($input['id'] ?? 0));
+            $pid = edit_playlist($uid, (int)($input['id'] ?? 0));
             $ids = array_values(array_filter(array_map('intval', (array)($input['track_ids'] ?? []))));
+            // prístup sa overí pred zmazaním (cudzie skladby v spoločnom playliste sú prístupné len cez tento playlist)
+            $ids = array_values(array_filter($ids, fn($tid) => track_access($uid, $tid) !== null));
             $pdo = db();
             $pdo->beginTransaction();
             $pdo->prepare('DELETE FROM ' . t('playlist_tracks') . ' WHERE playlist_id = ?')->execute([$pid]);
-            playlist_add($uid, $pid, $ids);
+            $ins = $pdo->prepare('INSERT INTO ' . t('playlist_tracks') . ' (playlist_id, track_id, position) VALUES (?, ?, ?)');
+            foreach ($ids as $i => $tid) {
+                $ins->execute([$pid, $tid, $i + 1]);
+            }
+            $pdo->prepare('UPDATE ' . t('playlists') . ' SET updated_at = NOW() WHERE id = ?')->execute([$pid]);
             $pdo->commit();
+            json_out(['ok' => true]);
+
+        case 'playlist_share':
+            // spoločný playlist: pozvať používateľa podľa mena
+            need_post($method);
+            $pid = own_playlist($uid, (int)($input['id'] ?? 0));
+            $st = db()->prepare('SELECT id FROM ' . t('users') . ' WHERE username = ?');
+            $st->execute([trim((string)($input['username'] ?? ''))]);
+            $mid = (int)$st->fetchColumn();
+            if (!$mid || $mid === $uid) {
+                json_out(['error' => $mid === $uid ? 'Playlist je váš – zadajte iného používateľa.' : 'Používateľ s takým menom neexistuje.'], 422);
+            }
+            db()->prepare('INSERT INTO ' . t('playlist_members') . ' (playlist_id, user_id, can_edit, added_at) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE can_edit = VALUES(can_edit)')
+                ->execute([$pid, $mid, !empty($input['can_edit']) ? 1 : 0]);
+            json_out(['ok' => true] + shared_playlists_data($uid));
+
+        case 'playlist_unshare':
+            // vlastník odoberie člena, alebo člen opustí zdieľaný playlist
+            need_post($method);
+            $pid = (int)($input['id'] ?? 0);
+            $mid = (int)($input['user_id'] ?? $uid);
+            if ($mid !== $uid) {
+                own_playlist($uid, $pid);
+            }
+            $st = db()->prepare('DELETE FROM ' . t('playlist_members') . ' WHERE playlist_id = ? AND user_id = ?');
+            $st->execute([$pid, $mid]);
+            if ($st->rowCount()) {
+                // skladby, ktoré člen pridal, odídu s ním (inak by ostali prístupné cudziemu účtu)
+                db()->prepare('DELETE pt FROM ' . t('playlist_tracks') . ' pt JOIN ' . t('tracks') . ' tr ON tr.id = pt.track_id JOIN ' . t('playlists') . ' p ON p.id = pt.playlist_id
+                    WHERE pt.playlist_id = ? AND tr.user_id = ? AND p.user_id <> ?')->execute([$pid, $mid, $mid]);
+            }
+            json_out(['ok' => true]);
+
+        // ----- ročný prehľad -----
+        case 'year_recap':
+            session_write_close();
+            $y = (int)($_GET['year'] ?? date('Y'));
+            json_out(year_recap($uid, max(2000, min(2100, $y))));
+
+        // ----- duplicity -----
+        case 'tracks_merge':
+            need_post($method);
+            $n = tracks_merge($uid, (int)($input['keep'] ?? 0), (array)($input['remove'] ?? []));
+            json_out(['ok' => true, 'removed' => $n, 'track' => get_track($uid, (int)$input['keep'])]);
+
+        // ----- internetové rádiá -----
+        case 'radios':
+            session_write_close();
+            $st = db()->prepare('SELECT * FROM ' . t('radios') . ' WHERE user_id = ? ORDER BY name');
+            $st->execute([$uid]);
+            json_out(['radios' => array_map('radio_row', $st->fetchAll())]);
+
+        case 'radio_save':
+            need_post($method);
+            $name = in_str($input, 'name', 120);
+            $url = trim((string)($input['url'] ?? ''));
+            if ($name === '' || $url === '') {
+                json_out(['error' => 'Zadajte názov aj adresu streamu.'], 422);
+            }
+            radio_check_url($url);
+            $url = mb_substr(radio_resolve($url), 0, 500);
+            radio_check_url($url);
+            $home = trim((string)($input['homepage'] ?? ''));
+            $home = preg_match('#^https?://#i', $home) ? mb_substr($home, 0, 300) : '';
+            $genre = in_str($input, 'genre', 80);
+            $id = (int)($input['id'] ?? 0);
+            if ($id) {
+                $st = db()->prepare('UPDATE ' . t('radios') . ' SET name = ?, url = ?, genre = ?, homepage = ? WHERE id = ? AND user_id = ?');
+                $st->execute([$name, $url, $genre, $home, $id, $uid]);
+            } else {
+                $st = db()->prepare('SELECT COUNT(*) FROM ' . t('radios') . ' WHERE user_id = ?');
+                $st->execute([$uid]);
+                if ((int)$st->fetchColumn() >= 300) {
+                    json_out(['error' => 'Môžete mať najviac 300 rádií.'], 422);
+                }
+                db()->prepare('INSERT INTO ' . t('radios') . ' (user_id, name, url, genre, homepage, created_at) VALUES (?, ?, ?, ?, ?, NOW())')->execute([$uid, $name, $url, $genre, $home]);
+                $id = (int)db()->lastInsertId();
+            }
+            $st = db()->prepare('SELECT * FROM ' . t('radios') . ' WHERE id = ? AND user_id = ?');
+            $st->execute([$id, $uid]);
+            json_out(['radio' => radio_row($st->fetch())]);
+
+        case 'radio_delete':
+            need_post($method);
+            db()->prepare('DELETE FROM ' . t('radios') . ' WHERE id = ? AND user_id = ?')->execute([(int)($input['id'] ?? 0), $uid]);
+            json_out(['ok' => true]);
+
+        case 'radio_search':
+            // katalóg rádií radio-browser.info (verejná databáza staníc)
+            session_write_close();
+            $qs = trim((string)($_GET['q'] ?? ''));
+            $country = preg_replace('/[^A-Z]/', '', strtoupper((string)($_GET['country'] ?? '')));
+            if (mb_strlen($qs) < 2 && !$country) {
+                json_out(['stations' => []]);
+            }
+            $params = ['limit' => 40, 'hidebroken' => 'true', 'order' => 'votes', 'reverse' => 'true'] + ($qs !== '' ? ['name' => $qs] : []) + ($country ? ['countrycode' => $country] : []);
+            $out = null;
+            foreach (['de1', 'fi1', 'at1', 'nl1'] as $srv) {
+                $ch = curl_init("https://$srv.api.radio-browser.info/json/stations/search?" . http_build_query($params));
+                curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_USERAGENT => 'Player/' . PLAYER_VERSION, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2]);
+                $body = curl_exec($ch);
+                $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+                if ($code === 200 && ($j = json_decode((string)$body, true)) !== null) {
+                    $out = $j;
+                    break;
+                }
+            }
+            if ($out === null) {
+                json_out(['error' => 'Katalóg rádií je teraz nedostupný – adresu streamu môžete zadať ručne.'], 502);
+            }
+            json_out(['stations' => array_values(array_map(fn($s) => [
+                'name' => mb_substr(trim((string)($s['name'] ?? '')), 0, 120), 'url' => (string)($s['url_resolved'] ?: ($s['url'] ?? '')),
+                'genre' => mb_substr(trim((string)($s['tags'] ?? '')), 0, 80), 'homepage' => (string)($s['homepage'] ?? ''),
+                'country' => (string)($s['countrycode'] ?? ''), 'codec' => (string)($s['codec'] ?? ''), 'bitrate' => (int)($s['bitrate'] ?? 0),
+            ], array_filter((array)$out, fn($s) => is_array($s) && !empty($s['url'])))) ]);
+
+        // ----- diaľkové ovládanie -----
+        case 'remote_sync':
+            // prehrávač (napr. PC) pošle svoj stav a dostane príkazy z ovládača
+            need_post($method);
+            session_write_close();
+            $dev = remote_device_id((string)($input['device'] ?? ''));
+            $state = json_encode($input['state'] ?? new stdClass(), JSON_UNESCAPED_UNICODE);
+            if (strlen((string)$state) > 60000) {
+                $state = '{}';
+            }
+            $st = db()->prepare('SELECT user_id FROM ' . t('remote_devices') . ' WHERE id = ?');
+            $st->execute([$dev]);
+            $owner = $st->fetchColumn();
+            if ($owner !== false && (int)$owner !== $uid) {
+                json_out(['error' => 'Neplatné zariadenie.'], 403);
+            }
+            db()->prepare('INSERT INTO ' . t('remote_devices') . ' (id, user_id, name, state, seen_at) VALUES (?, ?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE name = VALUES(name), state = VALUES(state), seen_at = NOW()')
+                ->execute([$dev, $uid, in_str($input, 'name', 80), $state]);
+            $st = db()->prepare('SELECT id, cmd FROM ' . t('remote_cmds') . ' WHERE device_id = ? ORDER BY id LIMIT 50');
+            $st->execute([$dev]);
+            $cmds = $st->fetchAll();
+            if ($cmds) {
+                db()->prepare('DELETE FROM ' . t('remote_cmds') . ' WHERE device_id = ? AND id <= ?')->execute([$dev, (int)end($cmds)['id']]);
+            }
+            json_out(['cmds' => array_map(fn($c) => json_decode($c['cmd'], true), $cmds)]);
+
+        case 'remote_off':
+            need_post($method);
+            db()->prepare('DELETE FROM ' . t('remote_devices') . ' WHERE id = ? AND user_id = ?')->execute([(string)($input['device'] ?? ''), $uid]);
+            json_out(['ok' => true]);
+
+        case 'remote_devices':
+            // ovládač: zoznam prehrávačov tohto účtu, ktoré boli aktívne v poslednej minúte
+            session_write_close();
+            $st = db()->prepare('SELECT id, name, state, TIMESTAMPDIFF(SECOND, seen_at, NOW()) ago FROM ' . t('remote_devices') . ' WHERE user_id = ? AND seen_at > NOW() - INTERVAL 60 SECOND ORDER BY seen_at DESC');
+            $st->execute([$uid]);
+            json_out(['devices' => array_map(fn($r) => ['id' => $r['id'], 'name' => $r['name'], 'ago' => (int)$r['ago'], 'state' => json_decode((string)$r['state'], true)], $st->fetchAll())]);
+
+        case 'remote_cmd':
+            need_post($method);
+            session_write_close();
+            $dev = remote_device_id((string)($input['device'] ?? ''));
+            $st = db()->prepare('SELECT 1 FROM ' . t('remote_devices') . ' WHERE id = ? AND user_id = ?');
+            $st->execute([$dev, $uid]);
+            if (!$st->fetchColumn()) {
+                json_out(['error' => 'Prehrávač nie je pripojený.'], 404);
+            }
+            $c = (string)($input['cmd'] ?? '');
+            if (!in_array($c, REMOTE_CMDS, true)) {
+                json_out(['error' => 'Neznámy príkaz.'], 422);
+            }
+            $arg = $input['arg'] ?? null;
+            if (is_array($arg)) {
+                $arg = array_slice(array_map('intval', $arg), 0, 2000);
+            } elseif ($arg !== null) {
+                $arg = is_numeric($arg) ? +$arg : mb_substr((string)$arg, 0, 40);
+            }
+            db()->prepare('INSERT INTO ' . t('remote_cmds') . ' (device_id, cmd, created_at) VALUES (?, ?, NOW())')->execute([$dev, json_encode(['cmd' => $c, 'arg' => $arg, 'at' => time()])]);
+            db()->prepare('DELETE FROM ' . t('remote_cmds') . ' WHERE created_at < NOW() - INTERVAL 2 MINUTE')->execute();
             json_out(['ok' => true]);
 
         // ----- účet -----
@@ -784,8 +982,23 @@ try {
             if ($em !== '' && (int)$st->fetchColumn() > 0) {
                 json_out(['error' => 'Tento e-mail už používa iný účet.'], 422);
             }
-            db()->prepare('UPDATE ' . t('users') . ' SET email = ? WHERE id = ?')->execute([$em !== '' ? $em : null, $uid]);
-            json_out(['ok' => true, 'email' => $em]);
+            require_once __DIR__ . '/inc/secmail.php';
+            $msg = user_email_set($uid, $em);
+            $u2 = user_row($uid);
+            json_out(['ok' => true, 'email' => $em, 'verified' => (bool)$u2['email_verified'], 'message' => $msg]);
+
+        case 'email_verify_send':
+            need_post($method);
+            require_once __DIR__ . '/inc/secmail.php';
+            if (!mail_enabled()) {
+                json_out(['error' => 'Odosielanie e-mailov nie je zapnuté – požiadajte správcu.'], 422);
+            }
+            json_out(['ok' => email_verify_send($uid)]);
+
+        case 'security_prefs':
+            need_post($method);
+            set_setting('notify_device_' . $uid, !empty($input['notify_device']) ? '1' : '0');
+            json_out(['ok' => true]);
 
         case 'reauth':
             need_post($method);

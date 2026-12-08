@@ -5,7 +5,7 @@
 declare(strict_types=1);
 
 define('PLAYER_ROOT', dirname(__DIR__));
-define('PLAYER_VERSION', '1.28.0');
+define('PLAYER_VERSION', '1.29.0');
 
 /** Formáty, ktoré prijímame pri uploade. native = väčšina prehliadačov ich prehrá bez konverzie. */
 const PLAYER_FORMATS = [
@@ -269,7 +269,7 @@ function current_user(): ?array
     if (!$id) {
         return $user = null;
     }
-    $st = db()->prepare('SELECT id, username, email, is_admin, created_at FROM ' . t('users') . ' WHERE id = ?');
+    $st = db()->prepare('SELECT id, username, email, email_verified, is_admin, created_at FROM ' . t('users') . ' WHERE id = ?');
     $st->execute([$id]);
     $user = $st->fetch() ?: null;
     if ($user && !session_validate((int)$user['id'])) {
@@ -283,7 +283,7 @@ function current_user(): ?array
     return $user;
 }
 
-function login_user(int $id): void
+function login_user(int $id, string $method = 'heslo'): void
 {
     session_regenerate_id(true);
     sess_set('uid', $id);
@@ -291,6 +291,9 @@ function login_user(int $id): void
     sess_set('auth_at', time());
     session_track_new($id);
     db()->prepare('UPDATE ' . t('users') . ' SET last_login = NOW() WHERE id = ?')->execute([$id]);
+    // zapamätanie zariadenia + upozornenie e-mailom pri novom zariadení
+    require_once __DIR__ . '/secmail.php';
+    security_after_login($id, $method);
 }
 
 function logout_user(): void
@@ -489,9 +492,7 @@ function player_migrate(): void
         return;
     }
     try {
-        foreach (player_schema(preg_replace('/[^A-Za-z0-9_]/', '', player_config()['db_prefix'])) as $sql) {
-            db()->exec($sql);
-        }
+        player_schema_apply(db(), player_config()['db_prefix']);
         set_setting('schema_version', (string)PLAYER_SCHEMA_VERSION);
     } catch (Throwable $e) {
         error_log('[player] migrácia zlyhala: ' . $e->getMessage());

@@ -11,6 +11,24 @@ if (current_user()) {
 
 $error = null;
 $username = '';
+// prihlásenie jednorazovým odkazom z e-mailu
+if (isset($_GET['magic'])) {
+    require_once __DIR__ . '/inc/secmail.php';
+    if (too_many_attempts()) {
+        $error = 'Príliš veľa neúspešných pokusov. Skúste to o 15 minút.';
+    } else {
+        $m = email_token_use((string)$_GET['magic'], 'login');
+        $mu = $m ? user_row((int)$m['user_id']) : null;
+        if ($mu && (int)$mu['email_verified'] && strcasecmp((string)$mu['email'], (string)$m['email']) === 0) {
+            log_attempt($mu['username'], true);
+            login_user((int)$mu['id'], 'odkaz z e-mailu');
+            header('Location: ' . base_path());
+            exit;
+        }
+        log_attempt('magic-link', false);
+        $error = 'Prihlasovací odkaz je neplatný, už bol použitý alebo mu vypršala platnosť.';
+    }
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim((string)($_POST['username'] ?? ''));
     $password = (string)($_POST['password'] ?? '');
@@ -37,6 +55,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         } else {
             log_attempt($account, false);
+            if ($row) {
+                require_once __DIR__ . '/inc/secmail.php';
+                notify_admins_lock($account);
+            }
             usleep(random_int(200000, 500000));
             $error = 'Nesprávne meno alebo heslo.';
         }
@@ -75,7 +97,7 @@ page_head('Prihlásenie', 'auth-page');
         <button class="btn btn-primary btn-lg w-100"><i class="bi bi-box-arrow-in-right"></i> Prihlásiť sa</button>
       </form>
       <?php if (mail_enabled()): ?>
-        <p class="text-center mt-3 mb-0 small"><a href="<?= e(base_path()) ?>forgot.php">Zabudli ste heslo?</a></p>
+        <p class="text-center mt-3 mb-0 small"><a href="<?= e(base_path()) ?>forgot.php">Zabudli ste heslo?</a> · <a href="<?= e(base_path()) ?>forgot.php?mode=link">Prihlásiť sa odkazom z e-mailu</a></p>
       <?php endif; ?>
       <?php if (registration_mode() === 'open'): ?>
         <p class="text-center mt-4 mb-0">Nemáte účet? <a href="<?= e(base_path()) ?>register.php">Zaregistrujte sa</a></p>

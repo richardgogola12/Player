@@ -63,7 +63,13 @@ if ($open && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $isFirst = (int)db()->query('SELECT COUNT(*) FROM ' . t('users'))->fetchColumn() === 0;
         db()->prepare('INSERT INTO ' . t('users') . ' (username, email, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, NOW())')
             ->execute([$v['username'], $v['email'] ?: null, password_hash($pass, PASSWORD_DEFAULT), $isFirst ? 1 : 0]);
-        login_user((int)db()->lastInsertId());
+        $newId = (int)db()->lastInsertId();
+        login_user($newId);
+        require_once __DIR__ . '/inc/secmail.php';
+        if ($v['email'] !== '') {
+            email_verify_send($newId);
+        }
+        notify_admins_register($v['username'], $v['email']);
         sess_set('offer_passkey', true);
         header('Location: ' . base_path() . '#settings');
         exit;

@@ -30,6 +30,16 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Texty piesní:** synchronizované (.lrc) aj obyčajné, zobrazenie počas prehrávania, editor so synchronizáciou ťuknutím, načítanie z .lrc súboru a ID3 tagov pri nahrávaní
 - **Inteligentné playlisty:** plnia sa samy podľa pravidiel (žáner, rok, počet prehratí, naposledy hrané, obľúbené…)
 - **Štatistiky:** počúvanosť po dňoch, hodinách a dňoch v týždni, top skladby, interpreti a albumy
+- **Menu skladby po kategóriách:** hore rýchle tlačidlá (ako ďalšia, do fronty, do playlistu, obľúbiť) a hviezdičky, pod tým rozbaľovacie skupiny Prejsť na · Poznámky a text · Audiokniha a záložky · Upraviť · Súbor a zdieľanie · V tomto playliste (otvorená skupina sa pamätá)
+- **Hodnotenie hviezdičkami (1–5):** v menu skladby aj v celoobrazovkovom prehrávači, zobrazenie v zozname, triedenie a pravidlá inteligentných playlistov
+- **Audioknihy a dlhé nahrávky:** režim audioknihy si pamätá miesto, kde ste skončili (aj na inom zariadení), záložky a kapitoly (aj automaticky „každých X minút“), značky na lište priebehu a tlačidlá predošlá/ďalšia kapitola, stránka Audioknihy s priebehom
+- **Internetové rádiá:** vlastné adresy streamov (aj .pls/.m3u) a vyhľadávanie v katalógu radio-browser.info; stream ide cez server (`radio.php`), takže funguje ekvalizér, analyzátor aj http stanice na https stránke; server pustí len verejné adresy (nie vnútornú sieť)
+- **Tempo (BPM) a tónina:** meranie v prehliadači (bez ffmpeg), zobrazenie v Camelot zápise, triedenie, stránka Tempo a mix s „plynulým mixom“ (podobné tempo + harmonicky príbuzná tónina, s prelínaním)
+- **Karaoke:** potlačenie spevu počas prehrávania (stred stereo obrazu, basy ostanú) spolu s textom piesne; v editore aj trvalá úprava „Potlačiť spev“
+- **Duplicity:** nájdenie rovnakých skladieb (názov + interpret, voliteľne aj dĺžka), návrh najkvalitnejšej kópie a zlúčenie – playlisty, obľúbené, história, poznámky, texty a hodnotenie sa prenesú
+- **Môj rok v hudbe:** ročný prehľad (hodiny, skladba a interpret roka, najdlhšia séria, mesiace, top zoznamy) s uložením top skladieb ako playlist
+- **Spoločné playlisty:** pozvanie iných používateľov aplikácie (len počúvanie alebo aj pridávanie vlastných skladieb); člen môže playlist opustiť, jeho skladby z playlistu odídu s ním
+- **Diaľkové ovládanie z mobilu:** zariadenie s hudbou (napr. PC) povolí ovládanie, druhé zariadenie v tom istom účte ho ovláda – prehrať/pauza, ďalšia, pretáčanie, hlasitosť, fronta, pustenie skladby alebo rádia
 - **Zdieľanie odkazom:** verejný odkaz na skladbu alebo playlist (voliteľne so sťahovaním a dátumom platnosti), kedykoľvek zrušiteľný
 - **Hromadná úprava:** interpret, album, žáner a rok naraz pre celý album, playlist alebo výber; **vyhľadanie obalu** na internete (iTunes, MusicBrainz / Cover Art Archive)
 - **Export a záloha:** stiahnutie vlastných údajov (JSON) a ich obnova, stiahnutie hudby ako ZIP (celá knižnica po interpretoch/albumoch, playlist alebo album) aj s playlistami .m3u8; admin si stiahne SQL zálohu databázy
@@ -82,6 +92,8 @@ Limit veľkosti uploadu nastavujú `.htaccess` (mod_php) a `.user.ini` (PHP-FPM)
 - Adresa pre odtlačok prsta sa uloží pri prvom použití (alebo `'app_url'` v `config.php`), nedá sa podvrhnúť hlavičkou Host.
 - Registrácia: otvorená / len s pozvánkou / vypnutá. Kvóta miesta a limit nahratí za hodinu.
 - `check.php` ukazuje podrobnosti len prihlásenému administrátorovi.
+- E-mail účtu sa overuje odkazom; obnova hesla a prihlásenie odkazom (platí 15 minút, raz) fungujú len na overený e-mail.
+- Upozornenie e-mailom pri prihlásení z nového zariadenia (dá sa vypnúť v Nastavenia → Účet); administrátor môže dostávať e-mail pri novej registrácii a pri zablokovanom účte (Administrácia → Nastavenia → E-mail).
 - Dáta môžu byť mimo webového koreňa: v `config.php` nastavte `'storage_path' => '/cesta/mimo/webu'` a presuňte tam obsah `storage/`. Administrácia → Nastavenia overí, či `storage/` nie je dostupný z webu.
 
 ### Nginx
@@ -101,6 +113,7 @@ client_max_body_size 260m;
 index.php        aplikácia (SPA)          api.php      JSON API
 login.php        prihlásenie              stream.php   streamovanie hudby
 register.php     registrácia              cover.php    obaly albumov
+forgot.php, reset.php, verify.php  e-mailové odkazy  radio.php  stream rádia cez server
 admin.php        administrácia            manifest.php, sw.js  PWA
 install.php      inštalátor               inc/         PHP knižnice (DB, session, WebAuthn, upratovanie)
 assets/          CSS, JS, ikony, Bootstrap   storage/  hudba, obaly, session (mimo webu)

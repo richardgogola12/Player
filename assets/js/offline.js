@@ -239,6 +239,7 @@
     item_note_save: (d) => 'inote:' + d.kind + ':' + d.ref,
     lyrics_save: (d) => 'lyr:' + d.id,
     trim_save: (d) => 'trim:' + d.id,
+    track_ext: (d) => d.ids ? null : 'ext:' + d.id + ':' + Object.keys(d).filter(k => k !== 'id').sort().join(','),
     track_gain: (d) => 'gain:' + d.id,
     played: null,
     playlist_add: null,

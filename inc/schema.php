@@ -12,6 +12,7 @@ function player_schema(string $p): array
             email VARCHAR(190) NULL UNIQUE,
             password_hash VARCHAR(255) NOT NULL,
             is_admin TINYINT(1) NOT NULL DEFAULT 0,
+            email_verified TINYINT(1) NOT NULL DEFAULT 0,
             created_at DATETIME NOT NULL,
             last_login DATETIME NULL
         ) $opt",
@@ -188,6 +189,80 @@ function player_schema(string $p): array
             KEY idx_user (user_id, created_at),
             CONSTRAINT `fk_{$p}pwr_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
         ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}track_ext` (
+            track_id INT UNSIGNED NOT NULL PRIMARY KEY,
+            rating TINYINT UNSIGNED NULL,
+            bpm DECIMAL(5,1) NULL,
+            mkey VARCHAR(4) NULL,
+            book TINYINT(1) NOT NULL DEFAULT 0,
+            pos DECIMAL(10,2) NULL,
+            pos_at DATETIME NULL,
+            marks MEDIUMTEXT NULL,
+            updated_at DATETIME NOT NULL,
+            CONSTRAINT `fk_{$p}tx_tr` FOREIGN KEY (track_id) REFERENCES `{$p}tracks`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}radios` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            name VARCHAR(120) NOT NULL,
+            url VARCHAR(500) NOT NULL,
+            genre VARCHAR(80) NOT NULL DEFAULT '',
+            homepage VARCHAR(300) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            KEY idx_user (user_id),
+            CONSTRAINT `fk_{$p}ra_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}playlist_members` (
+            playlist_id INT UNSIGNED NOT NULL,
+            user_id INT UNSIGNED NOT NULL,
+            can_edit TINYINT(1) NOT NULL DEFAULT 1,
+            added_at DATETIME NOT NULL,
+            PRIMARY KEY (playlist_id, user_id),
+            KEY idx_user (user_id),
+            CONSTRAINT `fk_{$p}pm_pl` FOREIGN KEY (playlist_id) REFERENCES `{$p}playlists`(id) ON DELETE CASCADE,
+            CONSTRAINT `fk_{$p}pm_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}remote_devices` (
+            id CHAR(16) NOT NULL PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            name VARCHAR(80) NOT NULL DEFAULT '',
+            state MEDIUMTEXT NULL,
+            seen_at DATETIME NOT NULL,
+            KEY idx_user (user_id),
+            CONSTRAINT `fk_{$p}rd_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}remote_cmds` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            device_id CHAR(16) NOT NULL,
+            cmd VARCHAR(500) NOT NULL,
+            created_at DATETIME NOT NULL,
+            KEY idx_dev (device_id, id),
+            CONSTRAINT `fk_{$p}rc_dev` FOREIGN KEY (device_id) REFERENCES `{$p}remote_devices`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}known_devices` (
+            user_id INT UNSIGNED NOT NULL,
+            dev_hash CHAR(64) NOT NULL,
+            user_agent VARCHAR(255) NOT NULL DEFAULT '',
+            ip VARCHAR(45) NOT NULL DEFAULT '',
+            first_at DATETIME NOT NULL,
+            last_at DATETIME NOT NULL,
+            PRIMARY KEY (user_id, dev_hash),
+            CONSTRAINT `fk_{$p}kd_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}email_tokens` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            kind VARCHAR(10) NOT NULL,
+            email VARCHAR(190) NOT NULL DEFAULT '',
+            token_hash CHAR(64) NOT NULL,
+            ip VARCHAR(45) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            expires_at DATETIME NOT NULL,
+            used_at DATETIME NULL,
+            UNIQUE KEY uq_token (token_hash),
+            KEY idx_user (user_id, kind, created_at),
+            CONSTRAINT `fk_{$p}et_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
         "CREATE TABLE IF NOT EXISTS `{$p}admin_log` (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             user_id INT UNSIGNED NULL,
@@ -198,9 +273,32 @@ function player_schema(string $p): array
     ];
 }
 
-const PLAYER_SCHEMA_VERSION = 9;
+const PLAYER_SCHEMA_VERSION = 10;
+
+/** Stĺpce pridané do existujúcich tabuliek (pridajú sa, ak chýbajú – funguje v MySQL aj MariaDB). */
+function player_schema_columns(): array
+{
+    return [
+        ['users', 'email_verified', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ];
+}
+
+/** Vytvorí chýbajúce tabuľky a doplní chýbajúce stĺpce. */
+function player_schema_apply(PDO $pdo, string $prefix): void
+{
+    $prefix = preg_replace('/[^A-Za-z0-9_]/', '', $prefix);
+    foreach (player_schema($prefix) as $sql) {
+        $pdo->exec($sql);
+    }
+    foreach (player_schema_columns() as [$tb, $col, $def]) {
+        $st = $pdo->query("SHOW COLUMNS FROM `{$prefix}{$tb}` LIKE " . $pdo->quote($col));
+        if (!$st->fetch()) {
+            $pdo->exec("ALTER TABLE `{$prefix}{$tb}` ADD COLUMN `$col` $def");
+        }
+    }
+}
 
 function player_table_names(): array
 {
-    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta', 'shares', 'profiles', 'item_notes', 'track_trim', 'password_resets'];
+    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta', 'shares', 'profiles', 'item_notes', 'track_trim', 'password_resets', 'track_ext', 'radios', 'playlist_members', 'remote_devices', 'remote_cmds', 'known_devices', 'email_tokens'];
 }

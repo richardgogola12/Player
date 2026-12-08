@@ -29,12 +29,18 @@ page_head('Prehrávač', 'app-page');
           <a class="nav-link" href="#queue" data-nav="queue" title="Fronta"><i class="bi bi-list-ol"></i> <span class="lbl">Fronta</span></a>
           <a class="nav-link" href="#notes" data-nav="notes" title="Poznámky"><i class="bi bi-journal-richtext"></i> <span class="lbl">Poznámky</span></a>
           <a class="nav-link" href="#offline" data-nav="offline" title="Offline"><i class="bi bi-cloud-check"></i> <span class="lbl">Offline</span></a>
+          <a class="nav-link" href="#books" data-nav="books" title="Audioknihy"><i class="bi bi-book"></i> <span class="lbl">Audioknihy</span></a>
+          <a class="nav-link" href="#radio" data-nav="radio" title="Internetové rádiá"><i class="bi bi-broadcast"></i> <span class="lbl">Rádiá</span></a>
         </nav>
       </div>
       <div class="side-group" data-side-group="tools">
         <button type="button" class="side-section side-group-head" data-side-toggle="tools" title="Prehľad a nástroje"><i class="bi bi-grid side-group-ico"></i><span class="lbl">Prehľad a nástroje</span><i class="bi bi-chevron-down side-chev"></i></button>
         <nav class="nav flex-column side-nav side-group-body">
           <a class="nav-link" href="#stats" data-nav="stats" title="Štatistiky"><i class="bi bi-graph-up"></i> <span class="lbl">Štatistiky</span></a>
+          <a class="nav-link" href="#year" data-nav="year" title="Môj rok v hudbe"><i class="bi bi-calendar3"></i> <span class="lbl">Môj rok v hudbe</span></a>
+          <a class="nav-link" href="#mix" data-nav="mix" title="Tempo, tónina a plynulý mix"><i class="bi bi-speedometer"></i> <span class="lbl">Tempo a mix</span></a>
+          <a class="nav-link" href="#dupes" data-nav="dupes" title="Duplicitné skladby"><i class="bi bi-intersect"></i> <span class="lbl">Duplicity</span></a>
+          <a class="nav-link" href="#remote" data-nav="remote" title="Diaľkové ovládanie z mobilu"><i class="bi bi-phone"></i> <span class="lbl">Diaľkové ovládanie</span></a>
           <a class="nav-link" href="#visualizer" data-nav="visualizer" title="Vizualizácia"><i class="bi bi-soundwave"></i> <span class="lbl">Vizualizácia</span></a>
           <a class="nav-link" href="#upload" data-nav="upload" title="Nahrať hudbu"><i class="bi bi-cloud-arrow-up"></i> <span class="lbl">Nahrať hudbu</span></a>
         </nav>
@@ -151,20 +157,23 @@ page_head('Prehrávač', 'app-page');
   <div class="pb-center">
     <div class="pb-controls">
       <button class="btn btn-icon d-none d-md-inline-flex" data-action="shuffle" id="btn-shuffle" title="Náhodne (S)"><i class="bi bi-shuffle"></i></button>
+      <button class="btn btn-icon d-none d-md-inline-flex pb-chap" data-action="chap-prev" title="Predošlá kapitola / záložka" hidden><i class="bi bi-chevron-bar-left"></i></button>
       <button class="btn btn-icon d-none d-sm-inline-flex" data-action="prev" title="Predchádzajúca (P)"><i class="bi bi-skip-start-fill"></i></button>
       <button class="btn btn-play" data-action="toggle" id="btn-play" title="Prehrať / pauza (medzerník)"><i class="bi bi-play-fill"></i></button>
       <button class="btn btn-icon" data-action="next" title="Ďalšia (N)"><i class="bi bi-skip-end-fill"></i></button>
+      <button class="btn btn-icon d-none d-md-inline-flex pb-chap" data-action="chap-next" title="Ďalšia kapitola / záložka" hidden><i class="bi bi-chevron-bar-right"></i></button>
       <button class="btn btn-icon d-none d-md-inline-flex" data-action="repeat" id="btn-repeat" title="Opakovanie (R)"><i class="bi bi-repeat"></i></button>
     </div>
     <div class="pb-seek d-none d-md-flex">
       <span class="time" id="t-cur">0:00</span>
-      <input type="range" class="form-range seek" id="seek" min="0" max="1000" value="0" step="1" aria-label="Pozícia">
+      <div class="seek-wrap"><input type="range" class="form-range seek" id="seek" min="0" max="1000" value="0" step="1" aria-label="Pozícia"><div class="pb-marks" id="pb-marks"></div></div>
       <span class="time" id="t-dur">0:00</span>
     </div>
   </div>
   <div class="pb-right d-none d-md-flex">
     <canvas class="pb-vu vis-vu" data-vis="vu" data-orient="v" role="button" data-action="go-visualizer" title="VU meter – kliknite pre vizualizáciu"></canvas>
     <button class="btn btn-icon d-none" data-action="cast" id="btn-cast" title="Prehrať na inom zariadení"><i class="bi bi-cast"></i></button>
+    <button class="btn btn-sm btn-warning btn-pill kara-chip" data-action="karaoke-off" title="Vypnúť karaoke" hidden><i class="bi bi-mic-mute"></i> Karaoke</button>
     <button class="btn btn-icon" data-action="equalizer" title="Ekvalizér (E)" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical"></i></button>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
@@ -209,13 +218,14 @@ page_head('Prehrávač', 'app-page');
       <div class="flex-grow-1 overflow-hidden">
         <div class="np-title text-truncate" id="np-title">Nič nehrá</div>
         <div class="np-artist text-truncate" id="np-artist"></div>
+        <div class="np-rating" id="np-rating" hidden></div>
       </div>
       <button class="btn btn-icon fs-4" data-action="np-note-toggle" id="np-note-btn" title="Poznámky / obal" hidden><i class="bi bi-journal-richtext"></i></button>
       <button class="btn btn-icon fs-4" data-action="equalizer" title="Ekvalizér" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical"></i></button>
       <button class="btn btn-icon fs-4" data-action="fav-current" id="np-fav" aria-label="Obľúbené"><i class="bi bi-heart"></i></button>
     </div>
     <div class="np-seek">
-      <input type="range" class="form-range seek" id="np-seek" min="0" max="1000" value="0" aria-label="Pozícia">
+      <div class="seek-wrap"><input type="range" class="form-range seek" id="np-seek" min="0" max="1000" value="0" aria-label="Pozícia"><div class="pb-marks" id="np-marks"></div></div>
       <div class="d-flex justify-content-between small opacity-75"><span id="np-cur">0:00</span><span id="np-dur">0:00</span></div>
     </div>
     <div class="np-controls">
@@ -450,6 +460,7 @@ page_head('Prehrávač', 'app-page');
             <button type="button" class="btn btn-sm btn-outline-secondary" data-op="eq" title="Natrvalo použiť aktuálne nastavenie ekvalizéra"><i class="bi bi-sliders2-vertical"></i> Použiť ekvalizér</button>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-op="mono" title="Zlúčiť ľavý a pravý kanál"><i class="bi bi-circle"></i> Mono</button>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-op="swap" title="Vymeniť ľavý a pravý kanál"><i class="bi bi-arrow-left-right"></i> Vymeniť kanály</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-op="vocal" title="Potlačí spev v strede stereo obrazu (karaoke verzia)"><i class="bi bi-mic-mute"></i> Potlačiť spev</button>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-op="reverse" title="Prehrať výber odzadu"><i class="bi bi-skip-backward"></i> Odzadu</button>
           </div>
         </div>
@@ -563,6 +574,6 @@ page_head('Prehrávač', 'app-page');
 
 <script nonce="<?= e(csp_nonce()) ?>">
   window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;
-  window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin'], 'email' => (string)($user['email'] ?? '')], JSON_UNESCAPED_UNICODE) ?>;
+  window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin'], 'email' => (string)($user['email'] ?? ''), 'verified' => !empty($user['email_verified']), 'notifyDevice' => setting('notify_device_' . (int)$user['id'], '1') === '1', 'mail' => (function () { require_once __DIR__ . '/inc/mail.php'; return mail_enabled(); })()], JSON_UNESCAPED_UNICODE) ?>;
 </script>
 <?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/visual.js', 'assets/js/offline.js', 'assets/js/app.js']); ?>

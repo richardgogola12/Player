@@ -148,9 +148,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     flash('warning', 'Tento e-mail už má iný účet.');
                     back('users');
                 }
-                db()->prepare('UPDATE ' . t('users') . ' SET email = ? WHERE id = ?')->execute([$em !== '' ? $em : null, $id]);
+                require_once __DIR__ . '/inc/secmail.php';
+                $msg = user_email_set($id, $em);
                 admin_log('user_email', "user #$id");
-                flash('success', 'E-mail používateľa uložený.');
+                flash('success', $msg);
                 back('users');
 
             case 'mail_settings':
@@ -168,6 +169,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } elseif ((string)($_POST['mail_smtp_pass'] ?? '') !== '') {
                     set_setting('mail_smtp_pass', mail_secret_encrypt((string)$_POST['mail_smtp_pass']));
                 }
+                set_setting('notify_register', !empty($_POST['notify_register']) ? '1' : '0');
+                set_setting('notify_lock', !empty($_POST['notify_lock']) ? '1' : '0');
                 $url = trim((string)($_POST['mail_app_url'] ?? ''));
                 set_setting('mail_app_url', preg_match('#^https?://[^/\s]+(/\S*)?$#i', $url) ? rtrim($url, '/') . '/' : '');
                 if (!filter_var($from, FILTER_VALIDATE_EMAIL) && !empty($_POST['mail_on'])) {
@@ -343,9 +346,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 back('update');
 
             case 'repair_schema':
-                foreach (player_schema(player_config()['db_prefix']) as $sql) {
-                    db()->exec($sql);
-                }
+                player_schema_apply(db(), player_config()['db_prefix']);
                 admin_log('repair_schema');
                 flash('success', 'Tabuľky skontrolované / doplnené.');
                 back('settings');
@@ -452,7 +453,7 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
       <tbody>
       <?php foreach ($users as $u): ?>
         <tr>
-          <td><strong><?= e($u['username']) ?></strong> <?= $u['is_admin'] ? '<span class="badge text-bg-primary">admin</span>' : '' ?><div class="small text-body-secondary"><?= e($u['email'] ?? '') ?></div></td>
+          <td><strong><?= e($u['username']) ?></strong> <?= $u['is_admin'] ? '<span class="badge text-bg-primary">admin</span>' : '' ?><div class="small text-body-secondary"><?= e($u['email'] ?? '') ?><?= $u['email'] ? ((int)$u['email_verified'] ? ' <i class="bi bi-patch-check-fill text-success" title="Overený e-mail"></i>' : ' <span class="badge text-bg-warning" title="E-mail ešte nie je overený">neoverený</span>') : '' ?></div></td>
           <td><?= (int)$u['tracks'] ?></td>
           <td><?= format_bytes((float)$u['size']) ?>
             <?php $uq = (string)setting('quota_' . $u['id'], ''); $ql = user_quota_bytes((int)$u['id']); ?>
@@ -654,6 +655,9 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
         <div class="col-12"><label class="small w-100">Heslo k SMTP<input class="form-control form-control-sm" type="password" name="mail_smtp_pass" autocomplete="new-password" placeholder="<?= $mc['has_pass'] ? '•••••••• (uložené – nechajte prázdne)' : '' ?>"></label>
           <?php if ($mc['has_pass']): ?><div class="form-check"><input class="form-check-input" type="checkbox" id="mail-pass-clear" name="mail_smtp_pass_clear" value="1"><label class="form-check-label small" for="mail-pass-clear">Vymazať uložené heslo</label></div><?php endif; ?>
           <div class="form-text">Heslo je v databáze zašifrované.</div></div>
+        <div class="col-12"><div class="small fw-semibold mt-1">Upozornenia pre adminov (na overený e-mail)</div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="n-reg" name="notify_register" value="1" <?= setting('notify_register', '0') === '1' ? 'checked' : '' ?>><label class="form-check-label small" for="n-reg">Nová registrácia</label></div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" id="n-lock" name="notify_lock" value="1" <?= setting('notify_lock', '0') === '1' ? 'checked' : '' ?>><label class="form-check-label small" for="n-lock">Účet zablokovaný pre veľa nesprávnych hesiel</label></div></div>
         <div class="col-12"><button class="btn btn-primary btn-pill btn-sm">Uložiť</button></div>
       </form>
       <form method="post" class="d-flex gap-2 align-items-end">

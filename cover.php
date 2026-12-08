@@ -15,6 +15,12 @@ if ($user && $id) {
     $st = db()->prepare($sql);
     $st->execute([$id]);
     $cover = $st->fetchColumn() ?: null;
+    if (!$cover && !$user['is_admin']) {
+        // skladba iného člena spoločného playlistu
+        require_once __DIR__ . '/inc/extra.php';
+        $tr = track_access((int)$user['id'], $id);
+        $cover = $tr ? ($tr['cover'] ?: null) : null;
+    }
 } elseif ($id && isset($_GET['share']) && ($share = share_find((string)$_GET['share'])) && ($tr = share_has_track($share, $id))) {
     $cover = $tr['cover'] ?: null;
 } elseif ($id && isset($_GET['sig']) && signed_stream_valid($id, (int)($_GET['u'] ?? 0), (int)($_GET['exp'] ?? 0), (string)$_GET['sig'])) {

@@ -16,6 +16,11 @@ if ($user) {
     $st = db()->prepare($sql);
     $st->execute([$id]);
     $track = $st->fetch();
+    if (!$track) {
+        // skladba iného člena spoločného playlistu
+        require_once __DIR__ . '/inc/extra.php';
+        $track = track_access((int)$user['id'], $id) ?: null;
+    }
 } elseif (isset($_GET['share'])) {
     // verejný odkaz na zdieľanie
     $share = share_find((string)$_GET['share']);
