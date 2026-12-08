@@ -802,7 +802,7 @@
   }
   function goSource() {
     closeNowPlaying(true); closeCtx();
-    let h = S.src || '';
+    let h = S.radio ? '#radio' : (S.src || '');
     if (!h) { location.hash = '#queue'; return; }
     const reveal = () => setTimeout(() => {
       const t = current(); if (!t) return;
@@ -825,7 +825,7 @@
   function markSource() {
     $$('.src-on, .src-in').forEach(el => el.classList.remove('src-on', 'src-in', 'src-paused'));
     $$('.src-ind').forEach(el => el.remove());
-    const h = current() ? (S.src || '') : '';
+    const h = S.radio ? '#radio' : current() ? (S.src || '') : '';
     if (!h || h.startsWith('#search:')) return;
     const paused = audio.paused;
     const mark = (el, cls) => {
@@ -852,8 +852,11 @@
       $$(`.tree-page [data-tree-item="f:${CSS.escape(id)}"] > .tree-row`).forEach(el => mark(el, 'src-on'));
       const f = folders().find(x => x.id === id); fid = f ? f.parent : '';
     } else {
-      const nav = { album: 'albums', artist: 'artists', genre: 'genres' }[type] || type;
-      $$(`.sidebar a.nav-link[data-nav="${CSS.escape(nav)}"], .bottom-nav a[data-nav="${CSS.escape(nav)}"]`).forEach(el => mark(el, 'src-on'));
+      const nav = { album: 'albums', artist: 'artists', genre: 'genres', year: 'year' }[type] || type;
+      $$(`.sidebar a.nav-link[data-nav="${CSS.escape(nav)}"], .bottom-nav a[data-nav="${CSS.escape(nav)}"], .more-list a[href="#${CSS.escape(nav)}"]`).forEach(el => mark(el, 'src-on'));
+      // položka v zbalenej skupine bočného menu → bodka pri skupine; na mobile bez tlačidla dole → bodka pri „Viac“
+      $$(`.sidebar a.nav-link[data-nav="${CSS.escape(nav)}"]`).forEach(el => { const g = el.closest('[data-side-group]'); if (g) mark($('.side-group-head', g), 'src-in'); });
+      if (!$(`.bottom-nav a[data-nav="${CSS.escape(nav)}"]`)) mark($('.bottom-nav a[data-nav="more"]'), 'src-in');
     }
     if (fid) folderPath(fid).forEach(f => {
       $$(`#side-playlists [data-folder-link="${CSS.escape(f.id)}"]`).forEach(el => mark(el, 'src-in'));

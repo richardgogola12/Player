@@ -1180,3 +1180,6 @@ body.radio-mode .pb-seek .seek { opacity: .35; pointer-events: none; }
 .tr-bpm { font-size: .8rem; color: var(--bs-secondary-color); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tr-bpm b { color: var(--bs-body-color); }
 .key-chip { display: inline-block; padding: 0 5px; border-radius: 5px; background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
+.side-group-head.src-in::after { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--pl-accent); right: 34px; top: 50%; transform: translateY(-50%); }
+.side-group-head.src-in .side-group-ico { color: var(--pl-accent); }
+.sidebar.mini .side-group-head.src-in::after { right: 4px; }
