@@ -140,6 +140,12 @@ function cleanup_tasks(): array
             'preview' => fn() => ['count' => (int)db()->query('SELECT COUNT(*) FROM ' . t('login_attempts') . ' WHERE attempted_at < NOW() - INTERVAL 30 DAY')->fetchColumn()],
             'run' => fn() => db()->exec('DELETE FROM ' . t('login_attempts') . ' WHERE attempted_at < NOW() - INTERVAL 30 DAY'),
         ],
+        'password_resets' => [
+            'label' => 'Staré žiadosti o obnovu hesla',
+            'desc' => 'Použité alebo expirované odkazy na obnovenie hesla staršie ako 7 dní.',
+            'preview' => fn() => ['count' => (int)db()->query('SELECT COUNT(*) FROM ' . t('password_resets') . ' WHERE created_at < NOW() - INTERVAL 7 DAY')->fetchColumn()],
+            'run' => fn() => db()->exec('DELETE FROM ' . t('password_resets') . ' WHERE created_at < NOW() - INTERVAL 7 DAY'),
+        ],
         'history' => [
             'label' => 'Stará história počúvania',
             'desc' => 'Záznamy histórie staršie ako 1 rok (počty prehratí pri skladbách zostanú).',

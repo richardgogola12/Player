@@ -9,6 +9,7 @@ require __DIR__ . '/inc/cleanup.php';
 require __DIR__ . '/inc/updater.php';
 require __DIR__ . '/inc/security.php';
 require __DIR__ . '/inc/export.php';
+require __DIR__ . '/inc/mail.php';
 
 $me = require_login();
 if (!$me['is_admin']) {
@@ -31,7 +32,7 @@ function back(string $tab, string $extra = ''): void
 
 /** Akcie, pri ktorých treba znova zadať heslo (ak od posledného zadania ubehlo viac ako 15 minút). */
 const ADMIN_SENSITIVE = ['toggle_admin', 'reset_password', 'delete_user', 'delete_passkeys', 'delete_tracks', 'settings', 'security_settings',
-    'update_settings', 'update_apply', 'update_rollback', 'backup_restore', 'wa_reset_origin', 'user_quota', 'revoke_user_sessions', 'db_dump'];
+    'update_settings', 'update_apply', 'update_rollback', 'backup_restore', 'wa_reset_origin', 'user_quota', 'revoke_user_sessions', 'db_dump', 'mail_settings', 'mail_test', 'send_reset', 'user_email'];
 
 /** Stránka „Potvrďte heslo“ – po zadaní hesla sa pôvodná akcia vykoná bez ďalšieho klikania. */
 function admin_reauth_page(?string $error): void
@@ -117,6 +118,77 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 admin_log('reset_password', "user #$id");
                 flash('success', "Nové heslo používateľa #$id: $pass (zobrazí sa len raz)");
                 back('users');
+
+            case 'send_reset':
+                $id = (int)$_POST['id'];
+                $st = db()->prepare('SELECT username, email FROM ' . t('users') . ' WHERE id = ?');
+                $st->execute([$id]);
+                $u = $st->fetch();
+                if (!$u || !filter_var((string)$u['email'], FILTER_VALIDATE_EMAIL)) {
+                    flash('warning', 'Používateľ nemá zadaný e-mail.');
+                } elseif (!mail_enabled()) {
+                    flash('warning', 'Odosielanie e-mailov nie je zapnuté (Nastavenia → E-maily).');
+                } else {
+                    password_reset_request((string)$u['username']);
+                    admin_log('send_reset', "user #$id");
+                    flash('success', 'Odkaz na obnovu hesla odoslaný na ' . $u['email'] . ' (ak to limit dovolil – max. 3 za hodinu).');
+                }
+                back('users');
+
+            case 'user_email':
+                $id = (int)$_POST['id'];
+                $em = trim((string)($_POST['email'] ?? ''));
+                if ($em !== '' && !filter_var($em, FILTER_VALIDATE_EMAIL)) {
+                    flash('warning', 'Neplatný e-mail.');
+                    back('users');
+                }
+                $st = db()->prepare('SELECT COUNT(*) FROM ' . t('users') . ' WHERE email = ? AND id <> ?');
+                $st->execute([$em, $id]);
+                if ($em !== '' && (int)$st->fetchColumn() > 0) {
+                    flash('warning', 'Tento e-mail už má iný účet.');
+                    back('users');
+                }
+                db()->prepare('UPDATE ' . t('users') . ' SET email = ? WHERE id = ?')->execute([$em !== '' ? $em : null, $id]);
+                admin_log('user_email', "user #$id");
+                flash('success', 'E-mail používateľa uložený.');
+                back('users');
+
+            case 'mail_settings':
+                set_setting('mail_on', !empty($_POST['mail_on']) ? '1' : '0');
+                set_setting('mail_method', ($_POST['mail_method'] ?? '') === 'smtp' ? 'smtp' : 'mail');
+                $from = trim((string)($_POST['mail_from'] ?? ''));
+                set_setting('mail_from', filter_var($from, FILTER_VALIDATE_EMAIL) ? $from : '');
+                set_setting('mail_from_name', mb_substr(trim(str_replace(["\r", "\n"], ' ', (string)($_POST['mail_from_name'] ?? ''))), 0, 80));
+                set_setting('mail_smtp_host', preg_replace('/[^A-Za-z0-9.-]/', '', (string)($_POST['mail_smtp_host'] ?? '')));
+                set_setting('mail_smtp_port', (string)max(1, min(65535, (int)($_POST['mail_smtp_port'] ?? 587))));
+                set_setting('mail_smtp_secure', in_array($_POST['mail_smtp_secure'] ?? '', ['ssl', 'tls', 'none'], true) ? $_POST['mail_smtp_secure'] : 'tls');
+                set_setting('mail_smtp_user', mb_substr(trim((string)($_POST['mail_smtp_user'] ?? '')), 0, 190));
+                if (!empty($_POST['mail_smtp_pass_clear'])) {
+                    set_setting('mail_smtp_pass', '');
+                } elseif ((string)($_POST['mail_smtp_pass'] ?? '') !== '') {
+                    set_setting('mail_smtp_pass', mail_secret_encrypt((string)$_POST['mail_smtp_pass']));
+                }
+                $url = trim((string)($_POST['mail_app_url'] ?? ''));
+                set_setting('mail_app_url', preg_match('#^https?://[^/\s]+(/\S*)?$#i', $url) ? rtrim($url, '/') . '/' : '');
+                if (!filter_var($from, FILTER_VALIDATE_EMAIL) && !empty($_POST['mail_on'])) {
+                    flash('warning', 'Zadajte platnú adresu odosielateľa – bez nej sa e-maily neposielajú.');
+                }
+                admin_log('mail_settings', 'on=' . (!empty($_POST['mail_on']) ? 1 : 0) . ', method=' . (($_POST['mail_method'] ?? '') === 'smtp' ? 'smtp' : 'mail'));
+                flash('success', 'Nastavenia e-mailov uložené.');
+                back('settings', '#mail');
+
+            case 'mail_test':
+                $to = trim((string)($_POST['to'] ?? '')) ?: (string)($me['email'] ?? '');
+                try {
+                    $app = player_config()['app_name'] ?? 'Player';
+                    $intro = 'Toto je testovací e-mail z aplikácie ' . $app . '. Ak ste ho dostali, odosielanie funguje a obnova hesla e-mailom je pripravená.';
+                    send_mail($to, "Test e-mailu – $app", $intro, mail_html('Test e-mailu', $intro));
+                    flash('success', 'Testovací e-mail odoslaný na ' . $to . '. Ak nedorazí, pozrite priečinok Spam.');
+                } catch (Throwable $ex) {
+                    flash('danger', 'E-mail sa nepodarilo odoslať: ' . $ex->getMessage());
+                }
+                admin_log('mail_test');
+                back('settings', '#mail');
 
             case 'delete_user':
                 $id = (int)$_POST['id'];
@@ -394,10 +466,11 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
           <td class="small"><?= e($u['last_login'] ?? '–') ?></td>
           <td class="text-end">
             <div class="dropdown">
-              <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="dropdown" aria-label="Akcie"><i class="bi bi-three-dots"></i></button>
+              <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-label="Akcie"><i class="bi bi-three-dots"></i></button>
               <div class="dropdown-menu dropdown-menu-end shadow">
                 <?php foreach ([['toggle_admin', $u['is_admin'] ? 'Odobrať admin práva' : 'Urobiť adminom', 'bi-shield', ''],
                     ['reset_password', 'Vygenerovať nové heslo', 'bi-key', 'Vygenerovať nové heslo?'],
+                    ...($u['email'] && mail_enabled() ? [['send_reset', 'Poslať e-mail na obnovu hesla', 'bi-envelope', 'Poslať odkaz na obnovu hesla na ' . $u['email'] . '?']] : []),
                     ['delete_passkeys', 'Odstrániť odtlačky (passkeys)', 'bi-fingerprint', 'Odstrániť všetky passkeys používateľa?'],
                     ['revoke_user_sessions', 'Odhlásiť zo všetkých zariadení', 'bi-box-arrow-right', 'Odhlásiť používateľa zo všetkých zariadení?'],
                     ['delete_user', 'Zmazať používateľa aj s hudbou', 'bi-trash text-danger', 'Naozaj zmazať používateľa a všetku jeho hudbu?']] as [$do, $label, $icon, $confirm]): ?>
@@ -406,6 +479,12 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
                     <button class="dropdown-item"><i class="bi <?= $icon ?>"></i> <?= $label ?></button>
                   </form>
                 <?php endforeach; ?>
+                <div class="dropdown-divider"></div>
+                <form method="post" class="px-3 pb-2 user-email-form">
+                  <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="user_email"><input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+                  <label class="small text-body-secondary mb-1" for="ue-<?= (int)$u['id'] ?>">E-mail (pre obnovu hesla)</label>
+                  <div class="input-group input-group-sm"><input class="form-control" type="email" id="ue-<?= (int)$u['id'] ?>" name="email" value="<?= e($u['email'] ?? '') ?>" placeholder="bez e-mailu"><button class="btn btn-outline-primary" aria-label="Uložiť e-mail"><i class="bi bi-check"></i></button></div>
+                </form>
               </div>
             </div>
           </td>
@@ -547,6 +626,41 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
       <?php $exp = storage_exposure(isset($_GET['probe'])); ?>
       <p class="small mb-1"><?= storage_exposure_html($exp) ?></p>
       <a class="btn btn-sm btn-outline-secondary" href="?tab=settings&amp;probe=1"><i class="bi bi-arrow-repeat"></i> Overiť znova</a>
+    </div></div></div>
+    <div class="col-lg-6" id="mail"><div class="card h-100"><div class="card-body">
+      <?php $mc = mail_conf(); $pub = app_public_url(); $sugg = (is_https() ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '') . base_path(); ?>
+      <h2 class="h5"><i class="bi bi-envelope"></i> E-maily a obnova hesla</h2>
+      <p class="small mb-2"><?= mail_enabled() ? '<span class="badge text-bg-success">zapnuté</span> Na prihlasovacej stránke je odkaz „Zabudli ste heslo?“.' : '<span class="badge text-bg-secondary">vypnuté</span> Zapnite, vyplňte odosielateľa a pošlite si testovací e-mail.' ?></p>
+      <form method="post" class="row g-2 mb-3" autocomplete="off">
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="mail_settings">
+        <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="mail-on" name="mail_on" value="1" <?= $mc['on'] ? 'checked' : '' ?>><label class="form-check-label small" for="mail-on">Povoliť obnovu hesla e-mailom</label></div></div>
+        <div class="col-sm-6"><label class="small w-100">Odosielateľ (e-mail)<input class="form-control form-control-sm" type="email" name="mail_from" value="<?= e($mc['from']) ?>" placeholder="noreply@<?= e(preg_replace('/^www\./', '', (string)($_SERVER['HTTP_HOST'] ?? 'domena.sk'))) ?>"></label></div>
+        <div class="col-sm-6"><label class="small w-100">Meno odosielateľa<input class="form-control form-control-sm" name="mail_from_name" value="<?= e($mc['from_name']) ?>"></label></div>
+        <div class="col-12"><label class="small w-100">Adresa aplikácie v odkazoch<?php if (!empty(player_config()['app_url'])): ?> <span class="text-body-secondary">(z config.php)</span><?php endif; ?>
+          <input class="form-control form-control-sm" name="mail_app_url" value="<?= e($mc['app_url'] ?: $sugg) ?>" <?= !empty(player_config()['app_url']) ? 'disabled' : '' ?>></label>
+          <div class="form-text">Odkaz v e-maile sa nikdy neberie z požiadavky (ochrana proti podvrhnutej doméne).</div></div>
+        <div class="col-12"><label class="small w-100">Spôsob odosielania
+          <select class="form-select form-select-sm" name="mail_method" data-native id="mail-method">
+            <option value="mail" <?= $mc['method'] === 'mail' ? 'selected' : '' ?>>PHP mail() – server hostingu (najjednoduchšie)</option>
+            <option value="smtp" <?= $mc['method'] === 'smtp' ? 'selected' : '' ?>>SMTP – vlastná schránka (spoľahlivejšie, menej spamu)</option>
+          </select></label></div>
+        <div class="col-sm-8"><label class="small w-100">SMTP server<input class="form-control form-control-sm" name="mail_smtp_host" value="<?= e($mc['host']) ?>" placeholder="smtp.domena.sk"></label></div>
+        <div class="col-sm-4"><label class="small w-100">Port<input class="form-control form-control-sm" type="number" name="mail_smtp_port" value="<?= (int)$mc['port'] ?>"></label></div>
+        <div class="col-sm-4"><label class="small w-100">Zabezpečenie
+          <select class="form-select form-select-sm" name="mail_smtp_secure" data-native>
+            <?php foreach (['tls' => 'STARTTLS (587)', 'ssl' => 'SSL (465)', 'none' => 'žiadne'] as $k => $l): ?><option value="<?= $k ?>" <?= $mc['secure'] === $k ? 'selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
+          </select></label></div>
+        <div class="col-sm-8"><label class="small w-100">Používateľ (zvyčajne celý e-mail)<input class="form-control form-control-sm" name="mail_smtp_user" value="<?= e($mc['user']) ?>" autocomplete="off"></label></div>
+        <div class="col-12"><label class="small w-100">Heslo k SMTP<input class="form-control form-control-sm" type="password" name="mail_smtp_pass" autocomplete="new-password" placeholder="<?= $mc['has_pass'] ? '•••••••• (uložené – nechajte prázdne)' : '' ?>"></label>
+          <?php if ($mc['has_pass']): ?><div class="form-check"><input class="form-check-input" type="checkbox" id="mail-pass-clear" name="mail_smtp_pass_clear" value="1"><label class="form-check-label small" for="mail-pass-clear">Vymazať uložené heslo</label></div><?php endif; ?>
+          <div class="form-text">Heslo je v databáze zašifrované.</div></div>
+        <div class="col-12"><button class="btn btn-primary btn-pill btn-sm">Uložiť</button></div>
+      </form>
+      <form method="post" class="d-flex gap-2 align-items-end">
+        <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="do" value="mail_test">
+        <label class="small flex-grow-1">Testovací e-mail na<input class="form-control form-control-sm" type="email" name="to" value="<?= e((string)($me['email'] ?? '')) ?>" required></label>
+        <button class="btn btn-sm btn-outline-primary"><i class="bi bi-send"></i> Poslať test</button>
+      </form>
     </div></div></div>
     <div class="col-lg-6"><div class="card h-100"><div class="card-body">
       <h2 class="h5"><i class="bi bi-database"></i> Databáza</h2>

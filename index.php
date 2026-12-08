@@ -563,6 +563,6 @@ page_head('Prehrávač', 'app-page');
 
 <script nonce="<?= e(csp_nonce()) ?>">
   window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;
-  window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin']], JSON_UNESCAPED_UNICODE) ?>;
+  window.PLAYER_USER = <?= json_encode(['id' => (int)$user['id'], 'username' => $user['username'], 'is_admin' => (bool)$user['is_admin'], 'email' => (string)($user['email'] ?? '')], JSON_UNESCAPED_UNICODE) ?>;
 </script>
 <?php page_foot(['assets/vendor/jsmediatags/jsmediatags.min.js', 'assets/js/visual.js', 'assets/js/offline.js', 'assets/js/app.js']); ?>

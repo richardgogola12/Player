@@ -769,6 +769,24 @@ try {
             $others = sessions_revoke_user($uid, current_session_id());
             json_out(['ok' => true, 'revoked' => $others]);
 
+        case 'email_save':
+            // e-mail pre obnovu hesla – zmena vyžaduje heslo
+            need_post($method);
+            if (!reauth_with_password($uid, (string)($input['password'] ?? ''))) {
+                json_out(['error' => too_many_attempts($user['username']) ? 'Príliš veľa pokusov, skúste o 15 minút.' : 'Nesprávne heslo.'], 422);
+            }
+            $em = mb_substr(trim((string)($input['email'] ?? '')), 0, 190);
+            if ($em !== '' && !filter_var($em, FILTER_VALIDATE_EMAIL)) {
+                json_out(['error' => 'Neplatný e-mail.'], 422);
+            }
+            $st = db()->prepare('SELECT COUNT(*) FROM ' . t('users') . ' WHERE email = ? AND id <> ?');
+            $st->execute([$em, $uid]);
+            if ($em !== '' && (int)$st->fetchColumn() > 0) {
+                json_out(['error' => 'Tento e-mail už používa iný účet.'], 422);
+            }
+            db()->prepare('UPDATE ' . t('users') . ' SET email = ? WHERE id = ?')->execute([$em !== '' ? $em : null, $uid]);
+            json_out(['ok' => true, 'email' => $em]);
+
         case 'reauth':
             need_post($method);
             if (!reauth_with_password($uid, (string)($input['password'] ?? ''))) {

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/layout.php';
+require __DIR__ . '/inc/mail.php';
 
 if (current_user()) {
     header('Location: ' . base_path());
@@ -73,6 +74,9 @@ page_head('Prihlásenie', 'auth-page');
         </div>
         <button class="btn btn-primary btn-lg w-100"><i class="bi bi-box-arrow-in-right"></i> Prihlásiť sa</button>
       </form>
+      <?php if (mail_enabled()): ?>
+        <p class="text-center mt-3 mb-0 small"><a href="<?= e(base_path()) ?>forgot.php">Zabudli ste heslo?</a></p>
+      <?php endif; ?>
       <?php if (registration_mode() === 'open'): ?>
         <p class="text-center mt-4 mb-0">Nemáte účet? <a href="<?= e(base_path()) ?>register.php">Zaregistrujte sa</a></p>
       <?php endif; ?>

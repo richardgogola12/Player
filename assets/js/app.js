@@ -5521,6 +5521,16 @@
             <ul class="list-group" id="sess-list"><li class="list-group-item text-body-secondary small">Načítavam…</li></ul>
           </div></div>
           <div class="card set-card"><div class="card-body">
+            <h2 class="h5"><i class="bi bi-envelope"></i> E-mail na obnovu hesla</h2>
+            <p class="small text-body-secondary mb-2">Ak zabudnete heslo, príde vám naň odkaz na nastavenie nového. Na zmenu treba aktuálne heslo.</p>
+            <form id="email-form" class="vstack gap-2">
+              <input type="text" autocomplete="username" value="${esc(USER.username)}" hidden>
+              <input class="form-control" type="email" name="email" value="${esc(USER.email || '')}" placeholder="vas@email.sk" autocomplete="email">
+              <input class="form-control" type="password" name="password" placeholder="Aktuálne heslo" autocomplete="current-password" required>
+              <button class="btn btn-outline-primary align-self-start">Uložiť e-mail</button>
+            </form>
+          </div></div>
+          <div class="card set-card"><div class="card-body">
             <h2 class="h5"><i class="bi bi-key"></i> Zmena hesla</h2>
             <form id="pw-form" class="vstack gap-2">
               <input type="text" autocomplete="username" value="${esc(USER.username)}" hidden>
@@ -5577,6 +5587,14 @@
     loadProfiles(view);
     renderKeysEditor($('#keys-editor', view));
     $('[data-action="keys-reset-all"]', view).addEventListener('click', async (e) => { e.stopPropagation(); if (!await confirmDlg('Obnoviť predvolené skratky?', 'Všetky vlastné klávesové skratky sa zrušia.', 'Obnoviť')) return; setPref('keys', {}); renderKeysEditor($('#keys-editor', view)); P.toast('Skratky sú predvolené'); });
+    $('#email-form', view).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const r = await P.api('email_save', { email: e.target.email.value.trim(), password: e.target.password.value }, { noQueue: true });
+        USER.email = r.email; e.target.password.value = '';
+        P.toast(r.email ? 'E-mail uložený' : 'E-mail odstránený', 'success');
+      } catch (err) { P.toast(err.message, 'danger'); }
+    });
     $('#pw-form', view).addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
