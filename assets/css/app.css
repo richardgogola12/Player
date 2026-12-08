@@ -1073,3 +1073,15 @@ button.cbx.cbx-open { border-color: var(--bs-primary); box-shadow: 0 0 0 .2rem r
 @media (max-width: 991.98px) { .top-state { flex-basis: 300px; } .ts-time { display: none; } }
 @media (max-width: 575.98px) { .top-state { flex: 0 0 auto; max-width: none; } .ts-text, .ts-time { display: none; } .top-state .ts-main { padding: 0 .55rem 0 .3rem; } }
 @media (max-width: 575.98px) { .ts-label { display: none; } .top-state .ts-main { padding: 0 .5rem 0 .35rem; } .top-state .ts-play { flex-basis: 34px; width: 34px; height: 34px; } }
+
+/* celé názvy na viac riadkov (Nastavenia → Vzhľad → Dlhé názvy) */
+[data-wrap="lists"] .track-row .tr-title, [data-wrap="lists"] .track-row .tr-sub, [data-wrap="lists"] .track-row .tr-album,
+[data-wrap="all"] .track-row .tr-title, [data-wrap="all"] .track-row .tr-sub, [data-wrap="all"] .track-row .tr-album { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+[data-wrap="lists"] .track-row .tr-title, [data-wrap="all"] .track-row .tr-title { line-height: 1.25; }
+[data-wrap="all"] .tree-side .tree-row, [data-wrap="all"] .tree-name b, [data-wrap="all"] .tree-name small,
+[data-wrap="all"] .sidebar .nav-link .lbl, [data-wrap="all"] .note-sec-title, [data-wrap="all"] .ts-title,
+[data-wrap="all"] #pb-title, [data-wrap="all"] #pb-artist, [data-wrap="all"] .ctx-head, [data-wrap="all"] .vh-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+[data-wrap="all"] .tree-side .tree-row { align-items: flex-start; line-height: 1.25; padding-top: .35rem; padding-bottom: .35rem; }
+[data-wrap="all"] .tree-side .tree-row > .bi, [data-wrap="all"] .tree-side .tree-row .tree-toggle { margin-top: .1rem; }
+[data-wrap="all"] .ts-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: .8rem; }
+[data-wrap="all"] #pb-title, [data-wrap="all"] #pb-artist { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

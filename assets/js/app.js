@@ -50,7 +50,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, notePanel: 'open', eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, notePanel: 'open', wrapNames: 'off', eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     tapWindow: 1500,
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
@@ -98,6 +98,7 @@
     const p = S.prefs, root = document.documentElement;
     root.setAttribute('data-accent', p.accent);
     root.setAttribute('data-density', p.density);
+    root.setAttribute('data-wrap', p.wrapNames || 'off');
     root.setAttribute('data-font', p.font);
     root.setAttribute('data-vu', p.vu);
     root.classList.toggle('no-covers', !p.covers);
@@ -3596,7 +3597,8 @@
     const listKeys = byOpen ? srcNoteKeys(OPEN.key) : (current() ? srcNoteKeys() : []);
     // otvorený zoznam bez hranej skladby: poznámky jeho skladieb
     let openTracks = [];
-    if (byOpen && openIdx < 0 && S.prefs.noteAuto) {
+    // len pri konkrétnom zozname (playlist, zložka, album…), nie pri celej knižnici či obľúbených
+    if (byOpen && openIdx < 0 && S.prefs.noteAuto && ['playlist', 'folder', 'smart', 'album', 'artist', 'genre'].includes(route.name)) {
       const seen = new Set();
       openTracks = OPEN.ids.map((id, i) => [T(id), i]).filter(([x]) => x && x.note && !seen.has(x.id) && seen.add(x.id)).slice(0, 40);
       const need = openTracks.map(([x]) => x).filter(x => !noteCache.has(x.id) && !NOTE_TRIED.has(x.id));
@@ -5171,6 +5173,7 @@
             <div class="row g-2 mt-2">
               <div class="col-6"><label class="small w-100">Hustota zoznamov<select class="form-select form-select-sm" data-pref="density"><option value="compact">Kompaktná</option><option value="normal">Normálna</option><option value="comfortable">Vzdušná</option></select></label></div>
               <div class="col-6"><label class="small w-100">Veľkosť písma<select class="form-select form-select-sm" data-pref="font"><option value="sm">Malé</option><option value="md">Normálne</option><option value="lg">Veľké</option><option value="xl">Najväčšie</option></select></label></div>
+              <div class="col-12"><label class="small w-100">Dlhé názvy<select class="form-select form-select-sm" data-pref="wrapNames"><option value="off">Skrátiť (…) – jeden riadok</option><option value="lists">Celé, na viac riadkov – v zoznamoch skladieb</option><option value="all">Celé, na viac riadkov – všade (zoznamy, menu, playlisty, prehrávač, poznámky)</option></select></label></div>
               <div class="col-12"><label class="small w-100">Úvodná obrazovka<select class="form-select form-select-sm" data-pref="startView"><option value="library">Skladby</option><option value="albums">Albumy</option><option value="artists">Interpreti</option><option value="playlists">Playlisty</option><option value="favorites">Obľúbené</option><option value="recent">Nedávno hrané</option><option value="visualizer">Vizualizácia</option></select></label></div>
             </div>
             <div class="vstack gap-1 mt-3">
