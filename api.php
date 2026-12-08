@@ -822,8 +822,8 @@ try {
             need_post($method);
             $name = in_str($input, 'name', 120);
             $url = trim((string)($input['url'] ?? ''));
-            if ($name === '' || $url === '') {
-                json_out(['error' => 'Zadajte názov aj adresu streamu.'], 422);
+            if ($url === '') {
+                json_out(['error' => 'Zadajte adresu streamu.'], 422);
             }
             radio_check_url($url);
             $url = mb_substr(radio_resolve($url), 0, 500);
@@ -831,6 +831,13 @@ try {
             $home = trim((string)($input['homepage'] ?? ''));
             $home = preg_match('#^https?://#i', $home) ? mb_substr($home, 0, 300) : '';
             $genre = in_str($input, 'genre', 80);
+            if ($name === '' || radio_name_is_url($name)) {
+                // názov (a žáner, web) zo stream hlavičiek icy-name / icy-genre / icy-url
+                $info = radio_probe($url);
+                $name = $info['name'] ?: radio_host_name($url);
+                $genre = $genre ?: $info['genre'];
+                $home = $home ?: $info['url'];
+            }
             $id = (int)($input['id'] ?? 0);
             if ($id) {
                 $st = db()->prepare('UPDATE ' . t('radios') . ' SET name = ?, url = ?, genre = ?, homepage = ? WHERE id = ? AND user_id = ?');

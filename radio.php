@@ -15,9 +15,12 @@ if (!$user) {
     http_response_code(401);
     exit;
 }
-$st = db()->prepare('SELECT url FROM ' . t('radios') . ' WHERE id = ? AND user_id = ?');
+$st = db()->prepare('SELECT url, name FROM ' . t('radios') . ' WHERE id = ? AND user_id = ?');
 $st->execute([(int)($_GET['id'] ?? 0), (int)$user['id']]);
-$url = (string)$st->fetchColumn();
+$row = $st->fetch() ?: ['url' => '', 'name' => ''];
+$url = (string)$row['url'];
+$needName = $url !== '' && radio_name_is_url((string)$row['name']);
+$icyName = '';
 if ($url === '' || !function_exists('curl_init')) {
     http_response_code($url === '' ? 404 : 501);
     exit;
@@ -52,17 +55,19 @@ for ($hop = 0; $hop < 4; $hop++) {
         CURLOPT_LOW_SPEED_TIME => 30,
         CURLOPT_USERAGENT => 'Player/' . PLAYER_VERSION,
         CURLOPT_HTTPHEADER => ['Icy-MetaData: 0', 'Accept: audio/*,*/*'],
-        CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$status, &$location, &$ctype) {
+        CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$status, &$location, &$ctype, &$icyName) {
             if (preg_match('#^(HTTP/\S+|ICY)\s+(\d{3})#i', $line, $m)) {
                 $status = (int)$m[2];
             } elseif (preg_match('/^Location:\s*(\S+)/i', $line, $m)) {
                 $location = trim($m[1]);
             } elseif (preg_match('/^Content-Type:\s*([\w.+-]+\/[\w.+-]+)/i', $line, $m)) {
                 $ctype = strtolower($m[1]);
+            } elseif (preg_match('/^icy-name:\s*(.+)$/i', trim($line), $m)) {
+                $icyName = trim($m[1]);
             }
             return strlen($line);
         },
-        CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$status, &$ctype, &$sent) {
+        CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$status, &$ctype, &$sent, &$needName, &$icyName, $user) {
             if ($status >= 300 && $status < 400) {
                 return strlen($data);
             }
@@ -75,6 +80,12 @@ for ($hop = 0; $hop < 4; $hop++) {
                 }
                 header('Content-Type: ' . ($ctype === 'application/octet-stream' ? 'audio/mpeg' : $ctype));
                 $sent = true;
+                if ($needName) {
+                    // rádio uložené len s adresou: doplní sa názov zo streamu (alebo z adresy)
+                    $needName = false;
+                    $n = $icyName !== '' && mb_check_encoding($icyName, 'UTF-8') && !preg_match('/^(no name|unnamed|stream)/i', $icyName) ? mb_substr(strip_tags($icyName), 0, 120) : radio_host_name((string)$GLOBALS['url']);
+                    db()->prepare('UPDATE ' . t('radios') . ' SET name = ? WHERE id = ? AND user_id = ?')->execute([$n, (int)($_GET['id'] ?? 0), (int)$user['id']]);
+                }
             }
             echo $data;
             flush();

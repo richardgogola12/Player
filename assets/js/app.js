@@ -9,6 +9,7 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const fmtTime = (s) => {
+    if (s === Infinity) return 'naživo';
     s = Math.max(0, Math.floor(s || 0));
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
     return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
@@ -963,12 +964,12 @@
     }
     const title = t ? (t.title + (t.artist ? ' – ' + t.artist : '')) : 'Nič nehrá';
     if ($('.ts-title', box).textContent !== title) $('.ts-title', box).textContent = title;
-    const src = t && S.context ? 'z: ' + S.context : '';
+    const src = S.radio ? 'z: Rádiá' : t && S.context ? 'z: ' + S.context : '';
     if ($('.ts-src', box).textContent !== src) $('.ts-src', box).textContent = src;
     const d = audio.duration, c = audio.currentTime;
     const tm = t ? fmtTime(c) + (isFinite(d) && d > 0 ? ' / ' + fmtTime(d) : '') : '';
     if ($('.ts-time', box).textContent !== tm) $('.ts-time', box).textContent = tm;
-    box.title = t ? `${label}: ${title}${S.context ? ' (z: ' + S.context + ')' : ''}` : 'Nič nehrá';
+    box.title = t ? `${label}: ${title}${src ? ' (' + src + ')' : ''}` : 'Nič nehrá';
   }
   ['play', 'pause', 'ended', 'loadstart', 'emptied', 'seeked', 'loadedmetadata'].forEach(ev => audio.addEventListener(ev, () => { if (ev === 'loadstart') TS.error = false; topState(); }));
   audio.addEventListener('waiting', () => {
@@ -3773,6 +3774,23 @@
     audio.play().catch(err => { if (err.name !== 'AbortError') P.toast('Prehrávanie zablokované – ťuknite na ▶', 'warning'); });
     updateNowPlaying(); renderRadioState();
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: r.name, artist: 'Internetové rádio', album: r.genre || '' });
+    if (/^(https?:\/\/|www\.)/i.test(r.name)) {
+      // server doplní názov zo streamu pri prvom prehratí – načítame ho
+      setTimeout(async () => {
+        const l = await loadRadios(true), x = l.find(y => y.id === r.id);
+        if (!x) return;
+        if (S.radio && S.radio.id === r.id) { S.radio = x; updateNowPlaying(); if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: x.name, artist: 'Internetové rádio', album: x.genre || '' }); }
+        if (route.name === 'radio') render();
+      }, 4000);
+    }
+  }
+  /** Zastaví rádio úplne (stream sa odpojí, prehrávač je prázdny). */
+  function stopRadio() {
+    if (!S.radio) return;
+    S.radio = null;
+    audio.pause(); audio.removeAttribute('src'); audio.load();
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
+    renderRadioState(); updateNowPlaying(); updateButtons(); updateProgress(); topState();
   }
   function radioStep(d) {
     const l = RADIO.list || []; if (!l.length || !S.radio) return;
@@ -3785,11 +3803,12 @@
   }
   audio.addEventListener('error', () => { if (S.radio && audio.getAttribute('src')) P.toast(`Rádio „${S.radio.name}“ sa nepodarilo prehrať (stanica nevysiela alebo nepodporovaný formát).`, 'danger', 6000); });
   async function radioEdit(r) {
-    const name = await promptDlg('Názov rádia', r ? r.name : '', 'Ďalej'); if (!name) return;
-    const url = await promptDlg('Adresa streamu (http(s)://…, aj .pls / .m3u)', r ? r.url : 'https://', 'Uložiť'); if (!url) return;
+    const url = await promptDlg('Adresa streamu (http(s)://…, aj .pls / .m3u)', r ? r.url : 'https://', 'Ďalej'); if (!url || url === 'https://') return;
+    const name = await promptDlg('Názov rádia – nechajte prázdne a zistí sa automaticky zo streamu', r && r.name !== r.url ? r.name : '', 'Uložiť'); if (name === null) return;
     try {
-      const res = await P.api('radio_save', { id: r ? r.id : 0, name, url, genre: r ? r.genre : '', homepage: r ? r.homepage : '' }, { noQueue: true });
-      await loadRadios(true); P.toast('Rádio uložené: ' + res.radio.name); render();
+      P.toast('Overujem stream…', 'secondary', 2500);
+      const res = await P.api('radio_save', { id: r ? r.id : 0, name: name.trim(), url: url.trim(), genre: r ? r.genre : '', homepage: r ? r.homepage : '' }, { noQueue: true });
+      await loadRadios(true); P.toast('Rádio uložené: ' + res.radio.name, 'success'); render();
     } catch (e) { P.toast(e.message, 'danger', 6000); }
   }
 
@@ -4109,7 +4128,7 @@
   document.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-action]'), act = a && a.dataset.action;
     if (act === 'radio-add') { radioEdit(null); return; }
-    if (act === 'radio-stop') { audio.pause(); audio.removeAttribute('src'); S.radio = null; renderRadioState(); updateNowPlaying(); render(); return; }
+    if (act === 'radio-stop') { stopRadio(); render(); return; }
     if (act === 'mix-measure') { analyzeBpm(MIX.base.filter(t => !t.bpm)); return; }
     if (act === 'mix-play') {
       const mix = buildMix(MIX.base, current() && current().bpm ? current().id : 0);
@@ -4138,7 +4157,7 @@
     if (rp) { const r = (RADIO.list || []).find(x => x.id === +rp.dataset.radioPlay); if (r) { if (S.radio && S.radio.id === r.id) toggle(); else playRadio(r); } return; }
     const re = e.target.closest('[data-radio-edit]'); if (re) { radioEdit((RADIO.list || []).find(x => x.id === +re.dataset.radioEdit)); return; }
     const rd = e.target.closest('[data-radio-del]');
-    if (rd) { const r = (RADIO.list || []).find(x => x.id === +rd.dataset.radioDel); if (r && await confirmDlg('Odstrániť rádio?', r.name, 'Odstrániť')) { await P.api('radio_delete', { id: r.id }, { noQueue: true }); await loadRadios(true); render(); } return; }
+    if (rd) { const r = (RADIO.list || []).find(x => x.id === +rd.dataset.radioDel); if (r && await confirmDlg('Odstrániť rádio?', r.name, 'Odstrániť')) { if (S.radio && S.radio.id === r.id) stopRadio(); await P.api('radio_delete', { id: r.id }, { noQueue: true }); await loadRadios(true); render(); } return; }
     const rf = e.target.closest('[data-radio-found]');
     if (rf) {
       const s = (RADIO.found || [])[+rf.dataset.radioFound]; if (!s) return;

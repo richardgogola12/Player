@@ -233,6 +233,76 @@ function radio_resolve(string $url): string
     return $url;
 }
 
+function radio_name_is_url(string $name): bool
+{
+    return (bool)preg_match('#^(https?://|www\.)#i', trim($name));
+}
+
+/** Náhradný názov z adresy: icecast.stv.livebox.sk/slovensko_128.mp3 → „slovensko 128 (icecast.stv.livebox.sk)“. */
+function radio_host_name(string $url): string
+{
+    $host = (string)parse_url($url, PHP_URL_HOST);
+    $file = trim(preg_replace('/[_\-]+/', ' ', pathinfo((string)parse_url($url, PHP_URL_PATH), PATHINFO_FILENAME)));
+    return mb_substr($file !== '' && !preg_match('/^(stream|live|listen|;)$/i', $file) ? "$file ($host)" : $host, 0, 120);
+}
+
+/** Prečíta hlavičky streamu (icy-name, icy-genre, icy-url) – stiahne len začiatok, max. 6 s. */
+function radio_probe(string $url): array
+{
+    $out = ['name' => '', 'genre' => '', 'url' => ''];
+    if (!function_exists('curl_init')) {
+        return $out;
+    }
+    for ($hop = 0; $hop < 4; $hop++) {
+        try {
+            [, $host, $ip, $port] = radio_check_url($url);
+        } catch (Throwable $e) {
+            return $out;
+        }
+        $h = [];
+        $status = 0;
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RESOLVE => ["$host:$port:" . (str_contains($ip, ':') ? "[$ip]" : $ip)],
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 6, CURLOPT_USERAGENT => 'Player/' . PLAYER_VERSION,
+            CURLOPT_HTTPHEADER => ['Icy-MetaData: 1'],
+            CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$h, &$status) {
+                if (preg_match('#^(HTTP/\S+|ICY)\s+(\d{3})#i', $line, $m)) {
+                    $status = (int)$m[2];
+                    $h = [];
+                } elseif (preg_match('/^([\w-]+):\s*(.*)$/', trim($line), $m)) {
+                    $h[strtolower($m[1])] = trim($m[2]);
+                }
+                return strlen($line);
+            },
+            CURLOPT_WRITEFUNCTION => fn() => 0, // hlavičky stačia
+        ]);
+        curl_exec($ch);
+        curl_close($ch);
+        if ($status >= 300 && $status < 400 && !empty($h['location'])) {
+            $loc = $h['location'];
+            $url = preg_match('#^https?://#i', $loc) ? $loc : (parse_url($url, PHP_URL_SCHEME) . '://' . parse_url($url, PHP_URL_HOST) . (parse_url($url, PHP_URL_PORT) ? ':' . parse_url($url, PHP_URL_PORT) : '') . '/' . ltrim($loc, '/'));
+            continue;
+        }
+        break;
+    }
+    $fix = function (string $v): string {
+        if ($v !== '' && !mb_check_encoding($v, 'UTF-8')) {
+            $v = mb_convert_encoding($v, 'UTF-8', 'Windows-1250');
+        }
+        return trim(preg_replace('/\s+/', ' ', strip_tags($v)));
+    };
+    $name = $fix($h['icy-name'] ?? $h['ice-name'] ?? '');
+    if ($name !== '' && !preg_match('/^(no name|unnamed|stream|icecast|shoutcast)/i', $name)) {
+        $out['name'] = mb_substr($name, 0, 120);
+    }
+    $out['genre'] = mb_substr($fix($h['icy-genre'] ?? ''), 0, 80);
+    $u = $h['icy-url'] ?? '';
+    $out['url'] = preg_match('#^https?://#i', $u) ? mb_substr($u, 0, 300) : '';
+    return $out;
+}
+
 function radio_row(array $r): array
 {
     return ['id' => (int)$r['id'], 'name' => $r['name'], 'url' => $r['url'], 'genre' => $r['genre'], 'homepage' => $r['homepage']];
