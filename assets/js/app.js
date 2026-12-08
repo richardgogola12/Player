@@ -3535,17 +3535,20 @@
     // panel podľa otvoreného zoznamu: jeho poznámka a – ak v ňom hrá hudba – predošlá, hraná a ďalšia skladba v poradí zoznamu
     const byOpen = (S.prefs.notePanel || 'open') === 'open' && OPEN.on;
     let t = current(), n, pv;
-    if (byOpen) {
-      const i = t ? OPEN.ids.indexOf(t.id) : -1;
-      if (i < 0) { t = null; n = null; pv = null; }
-      else { n = i + 1 < OPEN.ids.length ? T(OPEN.ids[i + 1]) : null; pv = i > 0 ? T(OPEN.ids[i - 1]) : null; }
+    const openIdx = byOpen && t ? OPEN.ids.indexOf(t.id) : -1;
+    if (byOpen && openIdx >= 0) {
+      const i = openIdx;
+      { n = i + 1 < OPEN.ids.length ? T(OPEN.ids[i + 1]) : null; pv = i > 0 ? T(OPEN.ids[i - 1]) : null; }
       const need = [pv, t, n].filter(x => x && x.note && !noteCache.has(x.id) && !NOTE_TRIED.has(x.id));
       if (need.length) { need.forEach(x => NOTE_TRIED.add(x.id)); Promise.all(need.map(x => loadNote(x.id))).then(renderNote); }
     } else {
+      // hraná skladba nie je v otvorenom zozname – jej poznámky (podľa fronty) sa ukážu aj tak
       const n0 = peekNext(), p0 = peekPrev();
       n = n0 && (!t || n0.id !== t.id) ? n0 : null; pv = p0 && (!t || p0.id !== t.id) ? p0 : null;
     }
-    const listKeys = byOpen ? srcNoteKeys(OPEN.key) : (current() ? srcNoteKeys() : []);
+    let listKeys = byOpen ? srcNoteKeys(OPEN.key) : (current() ? srcNoteKeys() : []);
+    // hrá hudba z iného zoznamu – pridáme aj poznámku zoznamu, z ktorého hrá
+    if (byOpen && openIdx < 0 && current()) listKeys = listKeys.concat(srcNoteKeys().filter(k => !listKeys.includes(k)));
     const noteOf = (x) => x && x.note ? noteCache.get(x.id) || '' : '';
     const curHtml = S.prefs.noteAuto ? noteOf(t) : '';
     const nextHtml = S.prefs.noteNext ? noteOf(n) : '';
@@ -3558,7 +3561,7 @@
     const sec = (k, label, icon, x, html) => {
       if (!x && (k !== 'next' || !t)) return '';
       const head = x ? `<b>${esc(x.title)}</b>${x.artist ? `<span class="text-body-secondary"> · ${esc(x.artist)}</span>` : ''}` : '<span class="text-body-secondary">—</span>';
-      const bodyHtml = !x ? (byOpen ? '<div class="note-empty text-body-secondary">Toto je posledná skladba v tomto zozname.</div>' : `<div class="note-empty text-body-secondary">Po tejto skladbe už nič nehrá (koniec fronty: ${esc(END_ACTIONS[S.prefs.endAction] || '')}).</div>`)
+      const bodyHtml = !x ? (byOpen && openIdx >= 0 ? '<div class="note-empty text-body-secondary">Toto je posledná skladba v tomto zozname.</div>' : `<div class="note-empty text-body-secondary">Po tejto skladbe už nič nehrá (koniec fronty: ${esc(END_ACTIONS[S.prefs.endAction] || '')}).</div>`)
         : html || `<div class="note-empty text-body-secondary">Bez poznámky · <button type="button" class="btn btn-sm btn-link p-0 align-baseline" data-note-edit="${x.id}">pridať</button></div>`;
       return `<section class="note-sec note-sec-${k}${html ? '' : ' is-empty'}" data-note-sec="${k}">
         <div class="note-sec-head"><span class="note-sec-label"><i class="bi ${icon}"></i> ${label}</span><span class="note-sec-title text-truncate">${head}</span>
