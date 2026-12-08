@@ -50,7 +50,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     tapWindow: 1500,
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
     protect: { on: false, stop: 'confirm', skip: 'confirm', seek: 'confirm', tap: 'queue', media: true, pin: '', kiosk: false },
@@ -234,6 +234,21 @@
     return '';
   }
   const ITEM_KIND = { p: 'playlistu', f: 'zložke', s: 'inteligentnému playlistu' };
+  /**
+   * Poznámky zoznamov k hranej hudbe v pravom paneli (podľa Nastavení): playlist (aj inteligentný),
+   * zložka, z ktorej hrá, a voliteľne aj zložky, v ktorých playlist / zložka leží. Poradie: od najvyššej zložky.
+   */
+  function srcNoteKeys() {
+    const k = srcItemKey(); if (!k) return [];
+    const p = S.prefs, out = [];
+    const isFolder = k[0] === 'f';
+    if (isFolder ? p.noteListF : p.noteList) out.push(k);
+    if (p.noteListF && p.noteListUp) {
+      const fid = isFolder ? (folders().find(x => x.id === k.slice(2)) || {}).parent : folderOf(k);
+      if (fid) folderPath(fid).reverse().forEach(f => out.push('f:' + f.id));
+    }
+    return out.reverse().filter(x => itemNote(x));
+  }
   /** Kľúč položky (p:/f:/s:), z ktorej hrá hudba. */
   function srcItemKey() {
     const m = (S.src || '').match(/^#(playlist|folder|smart)\/(.+)$/); if (!m) return '';
@@ -3499,7 +3514,7 @@
     const prevHtml = S.prefs.noteNext ? noteOf(pv) : '';
     const lyr = t && t.lyrics && S.prefs.lyricsAuto ? lyrCache.get(t.id) : null;
     const lyrHtml = lyr && lyr.lines.length ? lyricsHtml(lyr) : '';
-    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml || (S.prefs.noteList && current() && itemNote(srcItemKey())));
+    const has = !!(curHtml || nextHtml || prevHtml || lyrHtml || (current() && srcNoteKeys().length));
     // poznámky predchádzajúcej, hranej a nasledujúcej skladby sú pod sebou – všetko naraz, prehľadne
     const sec = (k, label, icon, x, html) => {
       if (!x && k !== 'next') return '';
@@ -3511,10 +3526,10 @@
           ${x && html ? `<button type="button" class="btn btn-icon btn-sm note-sec-edit" data-note-edit="${x.id}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button>` : ''}</div>
         <div class="note-sec-body">${bodyHtml}</div></section>`;
     };
-    const lk = S.prefs.noteList ? srcItemKey() : '', listHtml = lk && current() ? itemNote(lk) : '';
+    const lks = current() ? srcNoteKeys() : [], listHtml = lks.length ? 'x' : '';
+    const listSec = lks.map(lk => `<section class="note-sec note-sec-list" data-note-sec="list"><div class="note-sec-head"><span class="note-sec-label"><i class="bi ${lk[0] === 'f' ? 'bi-folder2-open' : lk[0] === 's' ? 'bi-magic' : 'bi-collection-play'}"></i> ${lk[0] === 'f' ? 'Zložka' : 'Playlist'}</span><span class="note-sec-title text-truncate"><b>${esc(itemName(lk))}</b></span>
+        <button type="button" class="btn btn-icon btn-sm note-sec-edit" data-item-note="${esc(lk)}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button></div><div class="note-sec-body">${itemNote(lk)}</div></section>`).join('');
     const notesAny = !!(curHtml || nextHtml || prevHtml || listHtml);
-    const listSec = listHtml ? `<section class="note-sec note-sec-list" data-note-sec="list"><div class="note-sec-head"><span class="note-sec-label"><i class="bi ${lk[0] === 'f' ? 'bi-folder2-open' : 'bi-collection-play'}"></i> ${lk[0] === 'f' ? 'Zložka' : 'Playlist'}</span><span class="note-sec-title text-truncate"><b>${esc(itemName(lk))}</b></span>
-        <button type="button" class="btn btn-icon btn-sm note-sec-edit" data-item-note="${esc(lk)}" title="Upraviť poznámku" aria-label="Upraviť poznámku"><i class="bi bi-pencil"></i></button></div><div class="note-sec-body">${listHtml}</div></section>` : '';
     const notesHtml = listSec + (S.prefs.noteNext ? sec('prev', 'Predtým', 'bi-skip-start-fill', pv, prevHtml) : '')
       + (S.prefs.noteAuto ? sec('cur', 'Teraz', 'bi-play-fill', t, curHtml) : '')
       + (S.prefs.noteNext ? sec('next', 'Nasleduje', 'bi-skip-end-fill', n, nextHtml) : '');
@@ -5101,7 +5116,10 @@
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-next" data-pref="noteNext"><label class="form-check-label" for="pf-note-next">Zobraziť dopredu aj poznámku nasledujúcej skladby</label></div>
             <label class="small w-100 mt-1">Prepnúť na poznámku nasledujúcej skladby<select class="form-select form-select-sm" data-pref="noteAhead" data-num><option value="0">Neprepínať automaticky</option><option value="10">10 s pred koncom</option><option value="20">20 s pred koncom</option><option value="30">30 s pred koncom</option><option value="60">1 min pred koncom</option></select></label>
             <label class="small w-100 mt-2">Kde zobrazovať poznámky (predošlá, aktuálna, nasledujúca)<select class="form-select form-select-sm" data-pref="noteWhere" data-rerender><option value="lists">Vo všetkých zoznamoch (skladby, playlisty, zložky, albumy, hľadanie…)</option><option value="all">Všade – na každej stránke</option><option value="src">Len v zozname, z ktorého hrá hudba</option><option value="off">Nikde (len v celoobrazovkovom prehrávači)</option></select></label>
-            <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="pf-note-list" data-pref="noteList"><label class="form-check-label" for="pf-note-list">Zobraziť aj poznámku playlistu / zložky, z ktorej hrá hudba</label></div>
+            <div class="small fw-semibold mt-3 mb-1">Poznámky playlistov a zložiek v paneli vpravo</div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-list" data-pref="noteList"><label class="form-check-label" for="pf-note-list"><i class="bi bi-collection-play"></i> Zobraziť poznámku playlistu, z ktorého hrá hudba</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-note-listf" data-pref="noteListF"><label class="form-check-label" for="pf-note-listf"><i class="bi bi-folder2-open"></i> Zobraziť poznámku zložky, z ktorej hrá hudba</label></div>
+            <div class="form-check form-switch ms-4"><input class="form-check-input" type="checkbox" id="pf-note-listup" data-pref="noteListUp"><label class="form-check-label" for="pf-note-listup">aj nadradených zložiek (zložka, v ktorej je hraný playlist alebo zložka)</label></div>
             <label class="small w-100 mt-2">Poradie na stránke Poznámky<select class="form-select form-select-sm" data-pref="noteOrder"><option value="play">Podľa toho, čo hrá (inak posledný otvorený zoznam)</option><option value="list">Podľa naposledy otvoreného zoznamu</option><option value="artist">Podľa interpreta</option><option value="title">Podľa názvu</option></select></label>
             <a class="btn btn-sm btn-outline-primary btn-pill mt-2" href="#notes"><i class="bi bi-journal-richtext"></i> Všetky poznámky</a>
           </div></div>
