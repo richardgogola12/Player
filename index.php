@@ -31,6 +31,7 @@ page_head('Prehrávač', 'app-page');
           <a class="nav-link" href="#offline" data-nav="offline" title="Offline"><i class="bi bi-cloud-check"></i> <span class="lbl">Offline</span></a>
           <a class="nav-link" href="#books" data-nav="books" title="Audioknihy"><i class="bi bi-book"></i> <span class="lbl">Audioknihy</span></a>
           <a class="nav-link" href="#radio" data-nav="radio" title="Internetové rádiá"><i class="bi bi-broadcast"></i> <span class="lbl">Rádiá</span></a>
+          <a class="nav-link" href="#podcasts" data-nav="podcasts" title="Podcasty"><i class="bi bi-mic"></i> <span class="lbl">Podcasty</span></a>
         </nav>
       </div>
       <div class="side-group" data-side-group="tools">
@@ -41,6 +42,9 @@ page_head('Prehrávač', 'app-page');
           <a class="nav-link" href="#mix" data-nav="mix" title="Tempo, tónina a plynulý mix"><i class="bi bi-speedometer"></i> <span class="lbl">Tempo a mix</span></a>
           <a class="nav-link" href="#dupes" data-nav="dupes" title="Duplicitné skladby"><i class="bi bi-intersect"></i> <span class="lbl">Duplicity</span></a>
           <a class="nav-link" href="#remote" data-nav="remote" title="Diaľkové ovládanie z mobilu"><i class="bi bi-phone"></i> <span class="lbl">Diaľkové ovládanie</span></a>
+          <a class="nav-link" href="#party" data-nav="party" title="Párty – hostia navrhujú skladby cez QR kód"><i class="bi bi-balloon-heart"></i> <span class="lbl">Párty pre hostí</span></a>
+          <a class="nav-link" href="#alarm" data-nav="alarm" title="Budík – ráno pustí hudbu"><i class="bi bi-alarm"></i> <span class="lbl">Budík</span></a>
+          <a class="nav-link" href="#stage" data-nav="stage" title="Režim vystúpenia – veľké ovládanie, zastaví po každej skladbe"><i class="bi bi-easel3"></i> <span class="lbl">Režim vystúpenia</span></a>
           <a class="nav-link" href="#visualizer" data-nav="visualizer" title="Vizualizácia"><i class="bi bi-soundwave"></i> <span class="lbl">Vizualizácia</span></a>
           <a class="nav-link" href="#upload" data-nav="upload" title="Nahrať hudbu"><i class="bi bi-cloud-arrow-up"></i> <span class="lbl">Nahrať hudbu</span></a>
         </nav>
@@ -58,6 +62,7 @@ page_head('Prehrávač', 'app-page');
       </div>
     </div>
     <nav class="nav flex-column side-nav border-top pt-2">
+      <a class="nav-link" href="#help" data-nav="help" title="Návod – ako používať prehrávač"><i class="bi bi-question-circle"></i> <span class="lbl">Návod</span></a>
       <a class="nav-link" href="#settings" data-nav="settings" title="Nastavenia"><i class="bi bi-gear"></i> <span class="lbl">Nastavenia</span></a>
       <?php if ($user['is_admin']): ?>
         <a class="nav-link" href="<?= e(base_path()) ?>admin.php" title="Administrácia"><i class="bi bi-shield-lock"></i> <span class="lbl">Administrácia</span></a>
@@ -92,6 +97,8 @@ page_head('Prehrávač', 'app-page');
         <ul class="dropdown-menu dropdown-menu-end shadow">
           <li><h6 class="dropdown-header"><?= e($user['username']) ?></h6></li>
           <li><a class="dropdown-item" href="#settings"><i class="bi bi-gear"></i> Nastavenia</a></li>
+          <li><a class="dropdown-item" href="#help"><i class="bi bi-question-circle"></i> Návod</a></li>
+          <li><a class="dropdown-item" href="<?= e(base_path()) ?>cookies.php"><i class="bi bi-cookie"></i> Súkromie a cookies</a></li>
           <?php if ($user['is_admin']): ?><li><a class="dropdown-item" href="<?= e(base_path()) ?>admin.php" title="Administrácia"><i class="bi bi-shield-lock"></i> <span class="lbl">Administrácia</span></a></li><?php endif; ?>
           <li><button class="dropdown-item" data-action="toggle-theme"><i class="bi bi-circle-half"></i> Prepnúť tému</button></li>
           <li><hr class="dropdown-divider"></li>
@@ -168,7 +175,7 @@ page_head('Prehrávač', 'app-page');
     </div>
     <div class="pb-seek d-none d-md-flex">
       <span class="time" id="t-cur">0:00</span>
-      <div class="seek-wrap"><input type="range" class="form-range seek" id="seek" min="0" max="1000" value="0" step="1" aria-label="Pozícia"><div class="pb-marks" id="pb-marks"></div></div>
+      <div class="seek-wrap"><input type="range" class="form-range seek" id="seek" min="0" max="1000" value="0" step="1" aria-label="Pozícia"><div class="pb-marks" id="pb-marks"></div><div class="pb-ab" hidden></div></div>
       <span class="time" id="t-dur">0:00</span>
     </div>
   </div>
@@ -177,6 +184,19 @@ page_head('Prehrávač', 'app-page');
     <button class="btn btn-icon d-none" data-action="cast" id="btn-cast" title="Prehrať na inom zariadení"><i class="bi bi-cast"></i></button>
     <button class="btn btn-sm btn-warning btn-pill kara-chip" data-action="karaoke-off" title="Vypnúť karaoke" hidden><i class="bi bi-mic-mute"></i> Karaoke</button>
     <button class="btn btn-icon" data-action="equalizer" title="Ekvalizér (E)" aria-label="Ekvalizér"><i class="bi bi-sliders2-vertical"></i></button>
+    <button class="btn btn-icon" data-action="fade-stop" title="Plynulo stíšiť a zastaviť (Shift+medzerník)" aria-label="Plynulo stíšiť a zastaviť"><i class="bi bi-volume-down"></i><i class="bi bi-arrow-down-short fade-ico2"></i></button>
+    <div class="dropup"><button class="btn btn-icon" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' title="Ďalšie nástroje prehrávania" aria-label="Ďalšie nástroje"><i class="bi bi-three-dots"></i></button>
+      <ul class="dropdown-menu dropdown-menu-end shadow">
+        <li><button class="dropdown-item" data-action="fade-stop"><i class="bi bi-volume-down"></i> Plynulo stíšiť a zastaviť <kbd class="ms-2">Shift+medzerník</kbd></button></li>
+        <li><button class="dropdown-item" data-action="ab-loop"><i class="bi bi-arrow-repeat"></i> A–B slučka (opakovať úsek) <kbd class="ms-2">A</kbd></button></li>
+        <li><button class="dropdown-item" data-action="speed"><i class="bi bi-speedometer2"></i> Tempo a výška tónu</button></li>
+        <li><button class="dropdown-item" data-action="stage-open"><i class="bi bi-easel3"></i> Režim vystúpenia</button></li>
+        <li><button class="dropdown-item" data-action="mini-player"><i class="bi bi-pip"></i> Mini prehrávač v okne</button></li>
+        <li><hr class="dropdown-divider"></li>
+        <li><button class="dropdown-item" data-action="sleep-timer"><i class="bi bi-moon-stars"></i> Časovač vypnutia</button></li>
+        <li><a class="dropdown-item" href="#alarm"><i class="bi bi-alarm"></i> Budík</a></li>
+        <li><a class="dropdown-item" href="#help"><i class="bi bi-question-circle"></i> Návod</a></li>
+      </ul></div>
     <button class="btn btn-icon" data-action="go-queue" title="Fronta"><i class="bi bi-list-ol"></i></button>
     <button class="btn btn-icon" data-action="mute" id="btn-mute" title="Stlmiť (M)"><i class="bi bi-volume-up"></i></button>
     <input type="range" class="form-range volume" id="volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
@@ -207,6 +227,11 @@ page_head('Prehrávač', 'app-page');
           <li><button class="dropdown-item" data-action="np-edit"><i class="bi bi-pencil"></i> Upraviť údaje</button></li>
           <li><button class="dropdown-item" data-action="np-download"><i class="bi bi-download"></i> Stiahnuť</button></li>
           <li><hr class="dropdown-divider"></li>
+          <li><button class="dropdown-item" data-action="fade-stop"><i class="bi bi-volume-down"></i> Plynulo stíšiť a zastaviť</button></li>
+          <li><button class="dropdown-item" data-action="ab-loop"><i class="bi bi-arrow-repeat"></i> A–B slučka</button></li>
+          <li><button class="dropdown-item" data-action="speed"><i class="bi bi-speedometer2"></i> Tempo a výška tónu</button></li>
+          <li><button class="dropdown-item" data-action="stage-open"><i class="bi bi-easel3"></i> Režim vystúpenia</button></li>
+          <li><button class="dropdown-item" data-action="mini-player"><i class="bi bi-pip"></i> Mini prehrávač v okne</button></li>
           <li><button class="dropdown-item" data-action="sleep-timer"><i class="bi bi-moon-stars"></i> Časovač vypnutia</button></li>
           <li><button class="dropdown-item" data-action="equalizer"><i class="bi bi-sliders"></i> Ekvalizér</button></li>
           <li><button class="dropdown-item" data-action="go-visualizer"><i class="bi bi-soundwave"></i> Vizualizácia</button></li>
@@ -227,7 +252,7 @@ page_head('Prehrávač', 'app-page');
       <button class="btn btn-icon fs-4" data-action="fav-current" id="np-fav" aria-label="Obľúbené"><i class="bi bi-heart"></i></button>
     </div>
     <div class="np-seek">
-      <div class="seek-wrap"><input type="range" class="form-range seek" id="np-seek" min="0" max="1000" value="0" aria-label="Pozícia"><div class="pb-marks" id="np-marks"></div></div>
+      <div class="seek-wrap"><input type="range" class="form-range seek" id="np-seek" min="0" max="1000" value="0" aria-label="Pozícia"><div class="pb-marks" id="np-marks"></div><div class="pb-ab" hidden></div></div>
       <div class="d-flex justify-content-between small opacity-75"><span id="np-cur">0:00</span><span id="np-dur">0:00</span></div>
     </div>
     <div class="np-controls">
@@ -239,13 +264,19 @@ page_head('Prehrávač', 'app-page');
     </div>
     <div class="pb-status np-status" aria-label="Nastavenia prehrávania"></div>
     <div class="np-extra">
-      <button class="btn btn-sm btn-pill" data-action="speed" id="np-speed" title="Rýchlosť prehrávania">1×</button>
+      <button class="btn btn-sm btn-pill" data-action="speed" id="np-speed" title="Tempo a výška tónu">1×</button>
       <div class="d-flex align-items-center gap-2 flex-grow-1 mx-3">
         <i class="bi bi-volume-down"></i>
         <input type="range" class="form-range volume" id="np-volume" min="0" max="1" step="0.01" value="1" aria-label="Hlasitosť">
         <i class="bi bi-volume-up"></i>
       </div>
       <button class="btn btn-sm btn-pill" data-action="go-queue"><i class="bi bi-list-ol"></i> Fronta</button>
+    </div>
+    <div class="np-tools">
+      <button class="btn btn-sm btn-pill" data-action="ab-loop" id="np-ab" title="A–B slučka – opakovať úsek"><i class="bi bi-arrow-repeat"></i> A–B</button>
+      <button class="btn btn-sm btn-pill" data-action="fade-stop" title="Plynulo stíšiť a zastaviť"><i class="bi bi-volume-down"></i> Stíšiť</button>
+      <button class="btn btn-sm btn-pill" data-action="stage-open" title="Režim vystúpenia"><i class="bi bi-easel3"></i> Vystúpenie</button>
+      <button class="btn btn-sm btn-pill" data-action="sleep-timer" title="Časovač vypnutia"><i class="bi bi-moon-stars"></i></button>
     </div>
     <div class="text-center mt-2"><button class="btn btn-sm btn-pill d-none" data-action="cast" id="np-cast"><i class="bi bi-cast"></i> Prehrať na zariadení</button></div>
     <div class="small text-center opacity-75 mt-2" id="np-sleep"></div>
@@ -355,11 +386,13 @@ page_head('Prehrávač', 'app-page');
       </div>
       <div class="modal-body">
         <div class="d-flex flex-wrap gap-2 mb-2">
+          <button type="button" class="btn btn-sm btn-primary btn-pill" data-lyr="find"><i class="bi bi-globe2"></i> Nájsť na internete</button>
           <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-lyr="import"><i class="bi bi-file-earmark-arrow-up"></i> Načítať .lrc / .txt</button>
           <button type="button" class="btn btn-sm btn-outline-primary btn-pill" data-lyr="sync"><i class="bi bi-stopwatch"></i> Synchronizovať s hudbou</button>
           <button type="button" class="btn btn-sm btn-outline-secondary btn-pill" data-lyr="strip"><i class="bi bi-eraser"></i> Odstrániť časy</button>
           <input type="file" id="lyr-file" accept=".lrc,.txt,text/plain" hidden>
         </div>
+        <div id="lyr-found" class="lyr-found" hidden></div>
         <div class="lyr-sync" id="lyr-sync" hidden>
           <div class="small text-body-secondary mb-1">Pustite skladbu a v momente, keď začne spievať riadok, ťuknite na <b>Teraz</b> (alebo stlačte Enter).</div>
           <div class="lyr-sync-now"><div class="small text-body-secondary" id="lyr-sync-prev"></div><div class="fw-bold fs-5" id="lyr-sync-line"></div><div class="small text-body-secondary" id="lyr-sync-next"></div></div>

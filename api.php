@@ -12,6 +12,7 @@ require __DIR__ . '/inc/share.php';
 require __DIR__ . '/inc/covers.php';
 require __DIR__ . '/inc/export.php';
 require __DIR__ . '/inc/extra.php';
+require __DIR__ . '/inc/features.php';
 
 $action = (string)($_GET['action'] ?? '');
 $method = $_SERVER['REQUEST_METHOD'];
@@ -914,6 +915,156 @@ try {
                 'genre' => mb_substr(trim((string)($s['tags'] ?? '')), 0, 80), 'homepage' => (string)($s['homepage'] ?? ''),
                 'country' => (string)($s['countrycode'] ?? ''), 'codec' => (string)($s['codec'] ?? ''), 'bitrate' => (int)($s['bitrate'] ?? 0),
             ], array_filter((array)$out, fn($s) => is_array($s) && !empty($s['url'])))) ]);
+
+        // ----- rádio: čo práve hrá -----
+        case 'radio_now':
+            session_write_close();
+            $st = db()->prepare('SELECT now_title, now_at FROM ' . t('radios') . ' WHERE id = ? AND user_id = ?');
+            $st->execute([(int)($_GET['id'] ?? 0), $uid]);
+            $r = $st->fetch() ?: ['now_title' => '', 'now_at' => null];
+            json_out(['title' => (string)$r['now_title'], 'at' => $r['now_at']]);
+
+        // ----- texty piesní z internetu -----
+        case 'lyrics_find':
+            session_write_close();
+            $tr = track_access($uid, (int)($_GET['id'] ?? 0));
+            if (!$tr) {
+                throw new HttpError('Skladba neexistuje.', 404);
+            }
+            $artist = trim((string)($_GET['artist'] ?? '')) ?: (string)$tr['artist'];
+            $title = trim((string)($_GET['title'] ?? '')) ?: (string)$tr['title'];
+            json_out(['results' => lyrics_find(mb_substr($artist, 0, 200), mb_substr($title, 0, 200), (string)$tr['album'], (int)round((float)$tr['duration']))]);
+
+        // ----- podcasty -----
+        case 'podcasts':
+            session_write_close();
+            json_out(['podcasts' => podcast_list($uid)]);
+
+        case 'podcast_search':
+            session_write_close();
+            $q = trim((string)($_GET['q'] ?? ''));
+            json_out(['results' => mb_strlen($q) < 2 ? [] : podcast_search(mb_substr($q, 0, 100))]);
+
+        case 'podcast_add':
+            need_post($method);
+            $url = trim((string)($input['url'] ?? ''));
+            $url = preg_replace('#^(itpc|pcast|feed|podcast)://#i', 'https://', $url) ?? $url;
+            if (!preg_match('#^https?://#i', $url) || mb_strlen($url) > 500) {
+                json_out(['error' => 'Zadajte adresu RSS kanála (http:// alebo https://).'], 422);
+            }
+            $st = db()->prepare('SELECT id FROM ' . t('podcasts') . ' WHERE user_id = ? AND url = ?');
+            $st->execute([$uid, $url]);
+            if ($pid = (int)$st->fetchColumn()) {
+                json_out(['id' => $pid, 'existing' => true]);
+            }
+            $st = db()->prepare('SELECT COUNT(*) FROM ' . t('podcasts') . ' WHERE user_id = ?');
+            $st->execute([$uid]);
+            if ((int)$st->fetchColumn() >= 200) {
+                json_out(['error' => 'Môžete odoberať najviac 200 podcastov.'], 422);
+            }
+            [$status, $body] = safe_fetch($url, 8_000_000, 20, ['Accept: application/rss+xml, application/xml, text/xml, */*']);
+            if ($status !== 200) {
+                json_out(['error' => 'Adresa vrátila chybu ' . $status . '.'], 422);
+            }
+            $feed = podcast_parse($body);
+            db()->prepare('INSERT INTO ' . t('podcasts') . ' (user_id, url, title, created_at) VALUES (?, ?, ?, NOW())')->execute([$uid, $url, $feed['title']]);
+            $pid = (int)db()->lastInsertId();
+            $n = podcast_refresh($uid, $pid, $feed);
+            json_out(['id' => $pid, 'new' => $n]);
+
+        case 'podcast_refresh':
+            need_post($method);
+            session_write_close();
+            $ids = isset($input['id']) && (int)$input['id'] ? [(int)$input['id']] : array_column(podcast_list($uid), 'id');
+            $new = 0;
+            $errors = [];
+            foreach (array_slice($ids, 0, 60) as $pid) {
+                try {
+                    $new += podcast_refresh($uid, (int)$pid);
+                } catch (Throwable $e) {
+                    $errors[] = $e->getMessage();
+                }
+            }
+            json_out(['new' => $new, 'errors' => $errors, 'podcasts' => podcast_list($uid)]);
+
+        case 'podcast_delete':
+            need_post($method);
+            $pid = (int)own_podcast($uid, (int)($input['id'] ?? 0))['id'];
+            db()->prepare('DELETE FROM ' . t('podcasts') . ' WHERE id = ?')->execute([$pid]);
+            @unlink(podcast_dir() . "/$pid.img");
+            json_out(['ok' => true]);
+
+        case 'podcast_episodes':
+            session_write_close();
+            $pod = own_podcast($uid, (int)($_GET['id'] ?? 0));
+            $st = db()->prepare('SELECT * FROM ' . t('podcast_episodes') . ' WHERE podcast_id = ? ORDER BY pub_at DESC, id DESC LIMIT 500');
+            $st->execute([(int)$pod['id']]);
+            json_out(['podcast' => podcast_row($pod), 'episodes' => array_map('episode_row', $st->fetchAll())]);
+
+        case 'episode_pos':
+            need_post($method);
+            $ep = own_episode($uid, (int)($input['id'] ?? 0));
+            $pos = isset($input['pos']) && $input['pos'] !== null ? max(0, (int)$input['pos']) : null;
+            $done = !empty($input['done']) ? 1 : 0;
+            db()->prepare('UPDATE ' . t('podcast_episodes') . ' SET pos = ?, done = ? WHERE id = ?')->execute([$done ? null : $pos, $done, (int)$ep['id']]);
+            json_out(['ok' => true]);
+
+        // ----- párty: hostia navrhujú skladby -----
+        case 'party_get':
+            session_write_close();
+            $p = party_active($uid);
+            json_out(['party' => party_row($p), 'requests' => $p ? party_requests((int)$p['id'], null) : []]);
+
+        case 'party_create':
+            need_post($method);
+            $hours = max(1, min(72, (int)($input['hours'] ?? 12)));
+            $pl = (int)($input['playlist_id'] ?? 0);
+            if ($pl) {
+                own_playlist($uid, $pl);
+            }
+            db()->prepare('UPDATE ' . t('parties') . ' SET closed_at = NOW() WHERE user_id = ? AND closed_at IS NULL')->execute([$uid]);
+            db()->prepare('INSERT INTO ' . t('parties') . ' (user_id, token, name, playlist_id, auto_ok, created_at, expires_at) VALUES (?, ?, ?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? HOUR))')
+                ->execute([$uid, bin2hex(random_bytes(16)), in_str($input, 'name', 120) ?: 'Párty', $pl ?: null, !empty($input['auto']) ? 1 : 0, $hours]);
+            json_out(['party' => party_row(party_active($uid)), 'requests' => []]);
+
+        case 'party_update':
+            need_post($method);
+            $p = party_active($uid);
+            if (!$p) {
+                throw new HttpError('Párty nie je spustená.', 404);
+            }
+            db()->prepare('UPDATE ' . t('parties') . ' SET auto_ok = ? WHERE id = ?')->execute([!empty($input['auto']) ? 1 : 0, (int)$p['id']]);
+            json_out(['party' => party_row(party_active($uid))]);
+
+        case 'party_close':
+            need_post($method);
+            db()->prepare('UPDATE ' . t('parties') . ' SET closed_at = NOW() WHERE user_id = ? AND closed_at IS NULL')->execute([$uid]);
+            json_out(['ok' => true]);
+
+        case 'party_poll':
+            // prehrávač pošle, čo práve hrá (hostia to vidia), a dostane nové návrhy
+            need_post($method);
+            session_write_close();
+            $p = party_active($uid);
+            if (!$p) {
+                json_out(['party' => null, 'requests' => []]);
+            }
+            db()->prepare('UPDATE ' . t('parties') . ' SET now_title = ? WHERE id = ?')->execute([in_str($input, 'now', 250), (int)$p['id']]);
+            json_out(['party' => party_row($p), 'requests' => party_requests((int)$p['id'], 0)]);
+
+        case 'party_decide':
+            need_post($method);
+            $p = party_active($uid);
+            if (!$p) {
+                throw new HttpError('Párty nie je spustená.', 404);
+            }
+            $ids = array_map('intval', (array)($input['ids'] ?? [$input['id'] ?? 0]));
+            $ok = ($input['status'] ?? '') === 'ok' ? 1 : 2;
+            $st = db()->prepare('UPDATE ' . t('party_requests') . ' SET status = ?, decided_at = NOW() WHERE id = ? AND party_id = ? AND status = 0');
+            foreach (array_slice($ids, 0, 200) as $rid) {
+                $st->execute([$ok, $rid, (int)$p['id']]);
+            }
+            json_out(['ok' => true]);
 
         // ----- diaľkové ovládanie -----
         case 'remote_sync':

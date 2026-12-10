@@ -263,6 +263,67 @@ function player_schema(string $p): array
             KEY idx_user (user_id, kind, created_at),
             CONSTRAINT `fk_{$p}et_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
         ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}podcasts` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            url VARCHAR(500) NOT NULL,
+            title VARCHAR(255) NOT NULL DEFAULT '',
+            author VARCHAR(255) NOT NULL DEFAULT '',
+            image VARCHAR(500) NOT NULL DEFAULT '',
+            description TEXT NULL,
+            checked_at DATETIME NULL,
+            created_at DATETIME NOT NULL,
+            KEY idx_user (user_id),
+            CONSTRAINT `fk_{$p}pod_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}podcast_episodes` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            podcast_id INT UNSIGNED NOT NULL,
+            guid_hash CHAR(40) NOT NULL,
+            title VARCHAR(255) NOT NULL DEFAULT '',
+            url VARCHAR(1000) NOT NULL,
+            mime VARCHAR(60) NOT NULL DEFAULT '',
+            size BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            duration INT UNSIGNED NOT NULL DEFAULT 0,
+            description TEXT NULL,
+            pub_at DATETIME NULL,
+            pos INT UNSIGNED NULL,
+            done TINYINT(1) NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            UNIQUE KEY uq_guid (podcast_id, guid_hash),
+            KEY idx_pub (podcast_id, pub_at),
+            CONSTRAINT `fk_{$p}pe_pod` FOREIGN KEY (podcast_id) REFERENCES `{$p}podcasts`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}parties` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            user_id INT UNSIGNED NOT NULL,
+            token CHAR(32) NOT NULL,
+            name VARCHAR(120) NOT NULL DEFAULT '',
+            playlist_id INT UNSIGNED NULL,
+            auto_ok TINYINT(1) NOT NULL DEFAULT 0,
+            now_title VARCHAR(255) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL,
+            expires_at DATETIME NOT NULL,
+            closed_at DATETIME NULL,
+            UNIQUE KEY uq_token (token),
+            KEY idx_user (user_id),
+            CONSTRAINT `fk_{$p}party_user` FOREIGN KEY (user_id) REFERENCES `{$p}users`(id) ON DELETE CASCADE
+        ) $opt",
+        "CREATE TABLE IF NOT EXISTS `{$p}party_requests` (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            party_id INT UNSIGNED NOT NULL,
+            track_id INT UNSIGNED NOT NULL,
+            guest VARCHAR(60) NOT NULL DEFAULT '',
+            guest_key CHAR(40) NOT NULL DEFAULT '',
+            ip_hash CHAR(40) NOT NULL DEFAULT '',
+            status TINYINT NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            decided_at DATETIME NULL,
+            KEY idx_party (party_id, status),
+            KEY idx_ip (party_id, ip_hash, created_at),
+            CONSTRAINT `fk_{$p}preq_party` FOREIGN KEY (party_id) REFERENCES `{$p}parties`(id) ON DELETE CASCADE,
+            CONSTRAINT `fk_{$p}preq_track` FOREIGN KEY (track_id) REFERENCES `{$p}tracks`(id) ON DELETE CASCADE
+        ) $opt",
         "CREATE TABLE IF NOT EXISTS `{$p}admin_log` (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             user_id INT UNSIGNED NULL,
@@ -273,13 +334,15 @@ function player_schema(string $p): array
     ];
 }
 
-const PLAYER_SCHEMA_VERSION = 10;
+const PLAYER_SCHEMA_VERSION = 11;
 
 /** Stĺpce pridané do existujúcich tabuliek (pridajú sa, ak chýbajú – funguje v MySQL aj MariaDB). */
 function player_schema_columns(): array
 {
     return [
         ['users', 'email_verified', 'TINYINT(1) NOT NULL DEFAULT 0'],
+        ['radios', 'now_title', "VARCHAR(255) NOT NULL DEFAULT ''"],
+        ['radios', 'now_at', 'DATETIME NULL'],
     ];
 }
 
@@ -300,5 +363,5 @@ function player_schema_apply(PDO $pdo, string $prefix): void
 
 function player_table_names(): array
 {
-    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta', 'shares', 'profiles', 'item_notes', 'track_trim', 'password_resets', 'track_ext', 'radios', 'playlist_members', 'remote_devices', 'remote_cmds', 'known_devices', 'email_tokens'];
+    return ['users', 'webauthn', 'tracks', 'playlists', 'playlist_tracks', 'favorites', 'history', 'login_attempts', 'settings', 'admin_log', 'notes', 'user_sessions', 'invites', 'track_meta', 'shares', 'profiles', 'item_notes', 'track_trim', 'password_resets', 'track_ext', 'radios', 'playlist_members', 'remote_devices', 'remote_cmds', 'known_devices', 'email_tokens', 'podcasts', 'podcast_episodes', 'parties', 'party_requests'];
 }

@@ -194,3 +194,19 @@ document.addEventListener('show.bs.modal', (e) => {
   if (open) setTimeout(() => { const bd = document.querySelectorAll('.modal-backdrop'); const last = bd[bd.length - 1]; if (last) { last.style.zIndex = String(1050 + open * 10); } }, 0);
 });
 document.addEventListener('hidden.bs.modal', () => { if (document.querySelector('.modal.show')) document.body.classList.add('modal-open'); });
+
+// Informácia o cookies (len nevyhnutné – súhlas netreba, zobrazí sa raz).
+(function () {
+  let seen = false;
+  try { seen = !!localStorage.getItem('player.cookieInfo'); } catch (e) { seen = true; }
+  if (seen || document.body.classList.contains('cookie-body')) return;
+  const show = () => {
+    const base = window.PLAYER_BASE || '/';
+    const el = document.createElement('div');
+    el.className = 'cookie-note'; el.setAttribute('role', 'note');
+    el.innerHTML = '<i class="bi bi-cookie"></i><div class="flex-grow-1">Používame len <b>nevyhnutné cookies</b> na prihlásenie a bezpečnosť. Žiadne sledovanie ani reklamy. <a href="' + base + 'cookies.php">Viac informácií</a></div><button type="button" class="btn btn-sm btn-primary">Rozumiem</button>';
+    el.querySelector('button').addEventListener('click', () => { try { localStorage.setItem('player.cookieInfo', '1'); } catch (e) { /* ignore */ } el.remove(); });
+    if (document.body.classList.contains('app-page')) document.body.appendChild(el); else document.body.insertBefore(el, document.body.firstChild);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+})();

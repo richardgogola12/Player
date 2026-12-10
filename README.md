@@ -40,6 +40,18 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Môj rok v hudbe:** ročný prehľad (hodiny, skladba a interpret roka, najdlhšia séria, mesiace, top zoznamy) s uložením top skladieb ako playlist
 - **Spoločné playlisty:** pozvanie iných používateľov aplikácie (len počúvanie alebo aj pridávanie vlastných skladieb); člen môže playlist opustiť, jeho skladby z playlistu odídu s ním
 - **Diaľkové ovládanie z mobilu:** zariadenie s hudbou (napr. PC) povolí ovládanie, druhé zariadenie v tom istom účte ho ovláda – prehrať/pauza, ďalšia, pretáčanie, hlasitosť, fronta, pustenie skladby alebo rádia
+- **Režim vystúpenia (Shift+V):** celá obrazovka s veľkým názvom, časom a ďalšou skladbou; po skladbe zastaví a pripraví ďalšiu, Enter / medzerník ju spustí, Esc zavrie – na živé vystúpenia, divadlo, tanečné hodiny
+- **Plynulé stíšenie (Shift+medzerník):** zastavenie s postupným stíšením (dĺžka v Nastaveniach), opätovné ťuknutie zruší
+- **A–B slučka (A):** opakovanie vybranej časti skladby (napr. na nácvik), značky na lište priebehu
+- **Tempo a výška tónu (Shift+R):** rýchlosť 0,5–2× bez zmeny výšky a transpozícia ±12 poltónov (Shift+↑/↓), výška sa môže pamätať pre každú skladbu
+- **Rádio – teraz hrá:** názov práve hranej piesne zo streamu (ICY) v prehrávači a zoznam „Naposledy hrali“
+- **Texty z internetu:** v okne textu tlačidlo „Nájsť na internete“ (LRCLIB, aj synchronizované), voliteľne automaticky
+- **Budík:** zobudenie hudbou (obľúbené, playlist, rádio…) v zvolené dni s postupným zosilnením a odložením; funguje, keď je aplikácia otvorená
+- **Mini prehrávač (Shift+M):** malé okno, ktoré zostane nad ostatnými oknami (Chrome/Edge)
+- **Podcasty:** odber cez RSS alebo vyhľadanie, zoznam epizód, pamätanie miesta, kde ste skončili; epizódy idú cez server
+- **Párty odkaz s QR kódom:** hostia bez účtu navrhujú skladby z vybraného playlistu, vy ich schvaľujete (hneď ako ďalšiu / do fronty / zamietnuť); obmedzenie počtu návrhov
+- **Návod v aplikácii (? / F1):** podrobný návod s obrázkami a vyhľadávaním (menu → Návod)
+- **Súkromie a cookies:** stránka s prehľadom cookies a údajov v prehliadači a tlačidlom na ich vymazanie; iba nevyhnutné cookies, bez sledovania
 - **Zdieľanie odkazom:** verejný odkaz na skladbu alebo playlist (voliteľne so sťahovaním a dátumom platnosti), kedykoľvek zrušiteľný
 - **Hromadná úprava:** interpret, album, žáner a rok naraz pre celý album, playlist alebo výber; **vyhľadanie obalu** na internete (iTunes, MusicBrainz / Cover Art Archive)
 - **Export a záloha:** stiahnutie vlastných údajov (JSON) a ich obnova, stiahnutie hudby ako ZIP (celá knižnica po interpretoch/albumoch, album, playlist aj so zložkami v ňom, **celá zložka playlistov so všetkými podzložkami** – štruktúra priečinkov ostane zachovaná, názvy sa očistia od znakov nepovolených vo Windows/macOS/Androide) aj s playlistami .m3u8; admin si stiahne SQL zálohu databázy
@@ -114,6 +126,8 @@ index.php        aplikácia (SPA)          api.php      JSON API
 login.php        prihlásenie              stream.php   streamovanie hudby
 register.php     registrácia              cover.php    obaly albumov
 forgot.php, reset.php, verify.php  e-mailové odkazy  radio.php  stream rádia cez server
+podcast.php      epizódy a obrázky podcastov  party.php  stránka pre hostí párty
+cookies.php      súkromie a cookies
 admin.php        administrácia            manifest.php, sw.js  PWA
 install.php      inštalátor               inc/         PHP knižnice (DB, session, WebAuthn, upratovanie)
 assets/          CSS, JS, ikony, Bootstrap   storage/  hudba, obaly, session (mimo webu)

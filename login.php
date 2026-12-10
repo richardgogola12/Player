@@ -104,6 +104,7 @@ page_head('Prihlásenie', 'auth-page');
       <?php endif; ?>
     </div>
   </div>
+<p class="text-center small mt-2 mb-4"><a class="link-secondary" href="<?= e(base_path()) ?>cookies.php"><i class="bi bi-cookie"></i> Súkromie a cookies</a></p>
 </main>
 <script nonce="<?= e(csp_nonce()) ?>">window.PLAYER_CSRF = <?= json_encode(csrf_token()) ?>;</script>
 <?php page_foot(['assets/js/auth.js']); ?>

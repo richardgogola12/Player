@@ -1,5 +1,5 @@
 /* Service worker – PWA: celá aplikácia funguje aj bez internetu (shell, dáta knižnice, uložené skladby). */
-const VERSION = 'player-v1.30.1';
+const VERSION = 'player-v1.31.0';
 const MUSIC = 'player-music';   // skladby uložené na offline počúvanie (nemaže sa pri aktualizácii)
 const DATA = 'player-data';     // posledná známa knižnica, poznámky, stránka prehrávača
 const SCOPE = self.registration.scope; // napr. https://domena.sk/player/
@@ -11,6 +11,9 @@ const STATIC = [
   'assets/js/auth.js',
   'assets/js/visual.js',
   'assets/js/offline.js',
+  'assets/js/pitch-worklet.js',
+  'assets/js/help.js',
+  'assets/vendor/qrcode/qrcode.js',
   'assets/vendor/bootstrap/bootstrap.min.css',
   'assets/vendor/bootstrap/bootstrap.bundle.min.js',
   'assets/vendor/bootstrap-icons/bootstrap-icons.min.css',
@@ -87,7 +90,7 @@ self.addEventListener('fetch', (e) => {
   if (path.endsWith('/logout.php') || path.includes('/admin') || path.endsWith('/install.php') || path.endsWith('/check.php')) return;
 
   // Internetové rádio – vždy živo zo siete.
-  if (path.endsWith('/radio.php')) return;
+  if (path.endsWith('/radio.php') || path.endsWith('/podcast.php') || path.endsWith('/party.php')) return;
 
   // Audio: uložená skladba z cache, inak zo siete.
   if (path.endsWith('/stream.php')) {

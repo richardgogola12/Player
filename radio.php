@@ -21,6 +21,7 @@ $row = $st->fetch() ?: ['url' => '', 'name' => ''];
 $url = (string)$row['url'];
 $needName = $url !== '' && radio_name_is_url((string)$row['name']);
 $icyName = '';
+$rid = (int)($_GET['id'] ?? 0);
 if ($url === '' || !function_exists('curl_init')) {
     http_response_code($url === '' ? 404 : 501);
     exit;
@@ -33,6 +34,63 @@ while (ob_get_level()) {
 header('X-Accel-Buffering: no');
 header('Cache-Control: no-store');
 
+/**
+ * Oddelí ICY metadáta od zvuku: po každých $metaint bajtoch zvuku príde 1 bajt dĺžky (×16) a text
+ * „StreamTitle='Interpret - Skladba';“. Stav sa drží medzi volaniami (dáta chodia po kúskoch).
+ */
+function radio_icy_strip(string $data, int $metaint, callable $onTitle): string
+{
+    static $audioLeft = null, $metaLeft = -1, $meta = '', $last = null;
+    if ($audioLeft === null) {
+        $audioLeft = $metaint;
+    }
+    $out = '';
+    $i = 0;
+    $n = strlen($data);
+    while ($i < $n) {
+        if ($audioLeft > 0) {
+            $take = min($audioLeft, $n - $i);
+            $out .= substr($data, $i, $take);
+            $i += $take;
+            $audioLeft -= $take;
+            if ($audioLeft === 0) {
+                $metaLeft = -1;
+            }
+            continue;
+        }
+        if ($metaLeft === -1) {
+            $metaLeft = ord($data[$i++]) * 16;
+            $meta = '';
+            if ($metaLeft === 0) {
+                $audioLeft = $metaint;
+            }
+            continue;
+        }
+        $take = min($metaLeft, $n - $i);
+        $meta .= substr($data, $i, $take);
+        $i += $take;
+        $metaLeft -= $take;
+        if ($metaLeft === 0) {
+            $audioLeft = $metaint;
+            if (preg_match("/StreamTitle='(.*?)';/s", rtrim($meta, "\0"), $m)) {
+                $t = $m[1];
+                if (!mb_check_encoding($t, 'UTF-8')) {
+                    $t = mb_convert_encoding($t, 'UTF-8', 'Windows-1250');
+                }
+                $t = mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags($t)) ?? ''), 0, 250);
+                if ($t !== $last) {
+                    $last = $t;
+                    try {
+                        $onTitle($t);
+                    } catch (Throwable $e) {
+                    }
+                }
+            }
+        }
+    }
+    return $out;
+}
+
 $sent = false;
 for ($hop = 0; $hop < 4; $hop++) {
     try {
@@ -44,6 +102,7 @@ for ($hop = 0; $hop < 4; $hop++) {
     $status = 0;
     $location = '';
     $ctype = 'audio/mpeg';
+    $metaint = 0;
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RESOLVE => ["$host:$port:" . (str_contains($ip, ':') ? "[$ip]" : $ip)],
@@ -54,20 +113,22 @@ for ($hop = 0; $hop < 4; $hop++) {
         CURLOPT_LOW_SPEED_LIMIT => 1,
         CURLOPT_LOW_SPEED_TIME => 30,
         CURLOPT_USERAGENT => 'Player/' . PLAYER_VERSION,
-        CURLOPT_HTTPHEADER => ['Icy-MetaData: 0', 'Accept: audio/*,*/*'],
-        CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$status, &$location, &$ctype, &$icyName) {
+        CURLOPT_HTTPHEADER => ['Icy-MetaData: 1', 'Accept: audio/*,*/*'],
+        CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$status, &$location, &$ctype, &$icyName, &$metaint) {
             if (preg_match('#^(HTTP/\S+|ICY)\s+(\d{3})#i', $line, $m)) {
                 $status = (int)$m[2];
             } elseif (preg_match('/^Location:\s*(\S+)/i', $line, $m)) {
                 $location = trim($m[1]);
             } elseif (preg_match('/^Content-Type:\s*([\w.+-]+\/[\w.+-]+)/i', $line, $m)) {
                 $ctype = strtolower($m[1]);
+            } elseif (preg_match('/^icy-metaint:\s*(\d+)/i', trim($line), $m)) {
+                $metaint = min(1 << 20, (int)$m[1]);
             } elseif (preg_match('/^icy-name:\s*(.+)$/i', trim($line), $m)) {
                 $icyName = trim($m[1]);
             }
             return strlen($line);
         },
-        CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$status, &$ctype, &$sent, &$needName, &$icyName, $user) {
+        CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$status, &$ctype, &$sent, &$needName, &$icyName, &$metaint, $user, $rid) {
             if ($status >= 300 && $status < 400) {
                 return strlen($data);
             }
@@ -80,6 +141,7 @@ for ($hop = 0; $hop < 4; $hop++) {
                 }
                 header('Content-Type: ' . ($ctype === 'application/octet-stream' ? 'audio/mpeg' : $ctype));
                 $sent = true;
+                db()->prepare('UPDATE ' . t('radios') . " SET now_title = '', now_at = NULL WHERE id = ? AND user_id = ?")->execute([$rid, (int)$user['id']]);
                 if ($needName) {
                     // rádio uložené len s adresou: doplní sa názov zo streamu (alebo z adresy)
                     $needName = false;
@@ -87,9 +149,16 @@ for ($hop = 0; $hop < 4; $hop++) {
                     db()->prepare('UPDATE ' . t('radios') . ' SET name = ? WHERE id = ? AND user_id = ?')->execute([$n, (int)($_GET['id'] ?? 0), (int)$user['id']]);
                 }
             }
+            $len = strlen($data);
+            if ($metaint > 0) {
+                // ICY metadáta (názov práve hranej skladby) sú vložené v streame – vyberieme ich, prehliadač dostane čistý zvuk
+                $data = radio_icy_strip($data, $metaint, function (string $title) use ($user, $rid) {
+                    db()->prepare('UPDATE ' . t('radios') . ' SET now_title = ?, now_at = NOW() WHERE id = ? AND user_id = ?')->execute([$title, $rid, (int)$user['id']]);
+                });
+            }
             echo $data;
             flush();
-            return connection_aborted() ? 0 : strlen($data);
+            return connection_aborted() ? 0 : $len;
         },
     ]);
     curl_exec($ch);

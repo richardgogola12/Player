@@ -50,6 +50,9 @@
             srcB.connect(this.rgB); this.rgB.connect(this.fadeB); this.fadeB.connect(this.kIn);
           } catch (e) { this.rgB = this.fadeB = null; }
         }
+        // hlavná hlasitosť pre plynulé stíšenie (fade-out) a budík – za ekvalizérom
+        this.mst = this.ctx.createGain();
+        node.connect(this.mst); node = this.mst;
         this.analyser = this.ctx.createAnalyser();
         this.analyser.fftSize = 4096;
         node.connect(this.analyser);
@@ -69,6 +72,31 @@
         this.built = true;
       }
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
+    },
+    semis: 0, pitchNode: null, pitchLoading: null,
+    /**
+     * Transpozícia o poltóny bez zmeny tempa (AudioWorklet – posuvná oneskorovacia linka s prelínaním).
+     * 0 = obíde sa úplne (žiadne oneskorenie ani zmena zvuku).
+     */
+    async pitch(semis) {
+      if (!this.ensure()) return false;
+      semis = Math.max(-12, Math.min(12, +semis || 0));
+      this.semis = semis;
+      if (semis && !this.pitchNode) {
+        if (!this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return false;
+        if (!this.pitchLoading) this.pitchLoading = this.ctx.audioWorklet.addModule((window.Player ? window.Player.BASE : '') + 'assets/js/pitch-worklet.js');
+        try { await this.pitchLoading; } catch (e) { this.pitchLoading = null; return false; }
+        if (!this.pitchNode) this.pitchNode = new AudioWorkletNode(this.ctx, 'pitch-shift', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      }
+      if (this.semis !== semis) return true; // medzitým sa zmenilo
+      const first = this.filters[0];
+      try { this.pre.disconnect(); } catch (e) { /* ignore */ }
+      if (this.pitchNode) { try { this.pitchNode.disconnect(); } catch (e) { /* ignore */ } }
+      if (semis && this.pitchNode) {
+        this.pitchNode.parameters.get('ratio').setValueAtTime(Math.pow(2, semis / 12), this.ctx.currentTime);
+        this.pre.connect(this.pitchNode); this.pitchNode.connect(first);
+      } else this.pre.connect(first);
       return true;
     },
     karaokeOn: false,

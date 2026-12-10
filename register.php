@@ -105,5 +105,6 @@ page_head('Registrácia', 'auth-page');
       <p class="text-center mt-4 mb-0">Už máte účet? <a href="<?= e(base_path()) ?>login.php">Prihláste sa</a></p>
     </div>
   </div>
+<p class="text-center small mt-2 mb-4"><a class="link-secondary" href="<?= e(base_path()) ?>cookies.php"><i class="bi bi-cookie"></i> Súkromie a cookies</a></p>
 </main>
 <?php page_foot(); ?>

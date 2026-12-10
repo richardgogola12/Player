@@ -8,6 +8,7 @@
 /storage/tmp/*
 /storage/backups/*
 /storage/notes/*
+/storage/podcasts/*
 /storage/install.lock
 !/storage/**/.gitkeep
 
