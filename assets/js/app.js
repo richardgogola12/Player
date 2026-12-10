@@ -3172,6 +3172,7 @@
   }
 
   /** Vykreslí zoznam skladieb s postupným načítavaním (pri tisíckach skladieb). */
+  const ROWCLICK = { id: 0, t: 0 };
   function trackList(container, list, opts = {}) {
     const PAGE = 200;
     listState = { list, opts, shown: 0, container };
@@ -3204,6 +3205,9 @@
       if (e.target.closest('[data-note-open]')) { openNoteView(T(id)); return; }
       const mv = e.target.closest('[data-move]');
       if (mv) { opts.onMove && opts.onMove(i, +mv.dataset.move); return; }
+      // dvojklik = jeden klik: druhý klik do 0,6 s na skladbu, ktorú prvý klik práve spustil, ju nesmie hneď zastaviť
+      if (ROWCLICK.id === id && Date.now() - ROWCLICK.t < 600 && current() && current().id === id) return;
+      ROWCLICK.id = id; ROWCLICK.t = Date.now();
       if (opts.onPlay) { opts.onPlay(i); return; }
       const cur = current();
       if (cur && cur.id === id && S.context === opts.context) { toggle(); return; }
