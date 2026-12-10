@@ -2043,6 +2043,39 @@
   }
 
   // ------------------------------------------------------------------ stiahnutie ZIP (hudba + .m3u8)
+  /**
+   * ZIP so zachovanou štruktúrou: zložka → podzložky → playlisty (priečinok) → zložky v playliste.
+   * Server dostane len cesty (názvy) a ID skladieb; názvy si sám očistí od nepovolených znakov.
+   */
+  function zipTreeManifest(key) {
+    const kind = key[0], id = key.slice(2), lists = [], dirs = [];
+    const addPl = (pl, base) => {
+      const tree = plTree(pl.id), items = [];
+      const pathOf = (fid) => { const out = []; let f = tree.f.find(x => x.id === fid); const seen = new Set(); while (f && !seen.has(f.id)) { seen.add(f.id); out.unshift(f.name); f = tree.f.find(x => x.id === f.parent); } return out; };
+      plTreeOrder(pl, tree).forEach(pos => { const tid = pl.tracks[pos]; if (T(tid) && tid > 0) items.push({ id: tid, sub: pathOf(plFolderOfTrack(tree, tid)) }); });
+      tree.f.forEach(f => dirs.push(base.concat([pl.name], pathOf(f.id))));
+      lists.push({ dir: base.concat([pl.name]), name: pl.name, items });
+    };
+    const addSmart = (sp, base) => lists.push({ dir: base.concat([sp.name]), name: sp.name, items: smartTracks(sp).filter(t => t && t.id > 0).map(t => ({ id: t.id, sub: [] })) });
+    const walk = (fid, base) => {
+      const c = folderChildren(fid);
+      dirs.push(base);
+      c.fs.forEach(f => walk(f.id, base.concat([f.name])));
+      c.sm.forEach(sp => addSmart(sp, base));
+      c.pls.forEach(pl => addPl(pl, base));
+    };
+    let name = 'Hudba';
+    if (kind === 'f') { const f = folders().find(x => x.id === id); if (!f) return null; name = f.name; walk(id, [f.name]); }
+    else if (kind === 'p') { const pl = S.playlists.find(x => x.id === +id); if (!pl) return null; name = pl.name; addPl(pl, []); }
+    else if (kind === 's') { const sp = smartLists().find(x => x.id === id); if (!sp) return null; name = sp.name; addSmart(sp, []); }
+    return { name, lists, dirs: dirs.filter(d => d.length) };
+  }
+  function zipTree(key) {
+    const m = zipTreeManifest(key);
+    if (!m) return;
+    if (!m.lists.some(l => l.items.length)) { P.toast('Nie sú tu žiadne skladby na stiahnutie.', 'warning'); return; }
+    downloadZip({ scope: 'tree', name: m.name, tree: JSON.stringify({ lists: m.lists, dirs: m.dirs }) });
+  }
   async function downloadZip(params) {
     try {
       const r = await P.api('export_zip', { ...params, dry: 1 }, { noQueue: true });
@@ -3056,8 +3089,9 @@
   async function treeMenu(key) {
     const kind = key[0], id = key.slice(2);
     if (kind === 'f') {
-      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['upload', '⇪ Nahrať sem hudbu'], ['note', itemNote(key) ? '📝 Upraviť poznámku' : '📝 Pridať poznámku'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
+      const r = await choose((folders().find(x => x.id === id) || {}).name || 'Zložka', [['open', '📂 Otvoriť'], ['play', '▶ Prehrať všetko'], ['zip', '⬇ Stiahnuť ako ZIP (so zložkami)'], ['sub', '＋ Nová podzložka'], ['new-pl', '＋ Nový playlist v zložke'], ['upload', '⇪ Nahrať sem hudbu'], ['note', itemNote(key) ? '📝 Upraviť poznámku' : '📝 Pridať poznámku'], ['rename', '✏️ Premenovať'], ['move', '↪ Presunúť do inej zložky'], ['delete', '🗑 Zmazať zložku']]);
       if (r === 'note') { openItemNote(key); return; }
+      if (r === 'zip') { zipTree(key); return; }
       if (r === 'open') location.hash = '#folder/' + id;
       else if (r === 'play') { const l = folderTracks(id); if (l.length) playList(l.map(t => t.id), 0, (folders().find(x => x.id === id) || {}).name); else P.toast('Zložka je prázdna', 'warning'); }
       else if (r === 'sub') newFolder(id);
@@ -3069,8 +3103,9 @@
       return;
     }
     const name = kind === 'p' ? (S.playlists.find(x => x.id === +id) || {}).name : (smartLists().find(x => x.id === id) || {}).name;
-    const r = await choose(name || 'Playlist', [['open', '📂 Otvoriť'], ['note', itemNote(key) ? '📝 Upraviť poznámku' : '📝 Pridať poznámku'], ['move', '↪ Presunúť do zložky'], ...(folderOf(key) ? [['root', '⤴ Vybrať zo zložky']] : [])]);
+    const r = await choose(name || 'Playlist', [['open', '📂 Otvoriť'], ['zip', '⬇ Stiahnuť ako ZIP'], ['note', itemNote(key) ? '📝 Upraviť poznámku' : '📝 Pridať poznámku'], ['move', '↪ Presunúť do zložky'], ...(folderOf(key) ? [['root', '⤴ Vybrať zo zložky']] : [])]);
     if (r === 'note') openItemNote(key);
+    else if (r === 'zip') zipTree(key);
     else if (r === 'open') location.hash = kind === 'p' ? '#playlist/' + id : '#smart/' + id;
     else if (r === 'move') moveItem(key);
     else if (r === 'root') { setItemFolder(key, ''); P.toast('Presunuté na hlavnú úroveň'); }
@@ -3388,6 +3423,7 @@
           <button class="btn btn-outline-secondary btn-pill" data-action="folder-new" data-id="${esc(id)}"><i class="bi bi-folder-plus"></i> Podzložka</button>
           ${n || folderChildren(id).fs.length ? '<button class="btn btn-outline-secondary btn-pill" data-action="sel-start" title="Označiť viac položiek a presunúť ich do zložky"><i class="bi bi-check2-square"></i> Vybrať</button>' : ''}
           <a class="btn btn-outline-secondary btn-pill" href="#upload/grp:${esc(id)}" title="Nahrať priečinky ako playlisty do tejto zložky"><i class="bi bi-cloud-arrow-up"></i> Nahrať sem</a>
+          ${list.length ? `<button class="btn btn-outline-secondary btn-pill" data-action="zip-tree" data-key="f:${esc(id)}" title="Stiahnuť celú zložku ako ZIP – so všetkými podzložkami a playlistami"><i class="bi bi-file-zip"></i><span class="d-none d-sm-inline"> Stiahnuť</span></button>` : ''}
           ${itemNoteBtn('f:' + id)}
           <button class="btn btn-outline-secondary btn-pill" data-tree-menu="f:${esc(id)}" aria-label="Možnosti zložky"><i class="bi bi-three-dots"></i></button>` })
         + itemNoteBlock('f:' + id) + (n || folderChildren(id).fs.length ? `<div class="tree tree-page tree-root">${treeHtml(id, 'page')}</div>`
@@ -5969,7 +6005,7 @@
     return { tree, fid: cur };
   }
   let placeChain = Promise.resolve();
-  window.PlayerDebug = { api: (a, d, o) => P.api(a, d, o), karaoke: () => KARA.on, recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id, snap: () => profileSnapshot(), applyProfile: (d) => profileApply(d), prefs: () => S.prefs, setPref: (k, v) => setPref(k, v), itemNote: (k) => itemNote(k), ed: () => ({ dur: TRIM.dur, s: TRIM.s, e: TRIM.e, cur: TRIM.cur, undo: TRIM.undo.length, redo: TRIM.redo.length, ch: TRIM.buf ? TRIM.buf.numberOfChannels : 0, ready: !!TRIM.buf, busy: TRIM.busy, peak: TRIM.buf ? TRIM.buf.getChannelData(0).reduce((m, v) => Math.max(m, Math.abs(v)), 0) : 0 }), edSet: (o) => { Object.assign(TRIM, o); trimUi(); } };
+  window.PlayerDebug = { api: (a, d, o) => P.api(a, d, o), zipManifest: (k) => zipTreeManifest(k), karaoke: () => KARA.on, recover: (r) => recover(r), rec: () => ({ tries: REC.tries, intr: REC.intr, waitOnline: REC.waitOnline }), wanted: () => offWanted().map(t => t.id), track: (id) => T(id), trim: (id) => openTrim(T(id)), cur: () => (current() || {}).id, snap: () => profileSnapshot(), applyProfile: (d) => profileApply(d), prefs: () => S.prefs, setPref: (k, v) => setPref(k, v), itemNote: (k) => itemNote(k), ed: () => ({ dur: TRIM.dur, s: TRIM.s, e: TRIM.e, cur: TRIM.cur, undo: TRIM.undo.length, redo: TRIM.redo.length, ch: TRIM.buf ? TRIM.buf.numberOfChannels : 0, ready: !!TRIM.buf, busy: TRIM.busy, peak: TRIM.buf ? TRIM.buf.getChannelData(0).reduce((m, v) => Math.max(m, Math.abs(v)), 0) : 0 }), edSet: (o) => { Object.assign(TRIM, o); trimUi(); } };
   window.PlayerUpload = { queue: (files, dest) => queueUploads(files, dest), target: (el) => { const t = dropTarget(el); return t && t.dest; } };
   async function placeUploaded(item, tid) {
     const d = item.dest; if (!d) return;
@@ -7283,7 +7319,9 @@
         case 'add-all-playlist': pickPlaylist(visibleTrackIds()); break;
         case 'bulk-edit': bulkEdit(currentList.slice()); break;
         case 'zip-library': downloadZip({ scope: 'library' }); break;
-        case 'zip-list': downloadZip(route.name === 'playlist' ? { scope: 'playlist', id: route.arg } : route.name === 'library' && !$('#search').value.trim() ? { scope: 'library' } : { scope: 'ids', ids: visibleTrackIds().join(','), name: viewTitle }); break;
+        case 'zip-tree': zipTree(a.dataset.key); break;
+        case 'zip-list': if (['playlist', 'smart', 'folder'].includes(route.name)) { zipTree(route.name[0] + ':' + route.arg); break; }
+          downloadZip(route.name === 'library' && !$('#search').value.trim() ? { scope: 'library' } : { scope: 'ids', ids: visibleTrackIds().join(','), name: viewTitle }); break;
         case 'album-cover': bulkEdit(currentList.slice(), { search: true }); break;
         case 'new-playlist': newPlaylist(route.name === 'folder' ? route.arg : ''); break;
         case 'folder-new': newFolder(a.dataset.id || ''); break;

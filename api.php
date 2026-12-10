@@ -529,6 +529,22 @@ try {
             $label = 'Hudba';
             $flat = true;
             $playlistsM3u = [];
+            if ($scope === 'tree') {
+                // celá zložka / playlist so štruktúrou priečinkov (cesty pripraví prehliadač, server ich očistí)
+                $tree = json_decode((string)($input['tree'] ?? ''), true);
+                if (!is_array($tree)) {
+                    throw new HttpError('Neplatný výber.', 422);
+                }
+                [$entries, $files] = zip_tree_entries($uid, $tree);
+                if (!$files) {
+                    throw new HttpError('Nie sú tu žiadne skladby.', 422);
+                }
+                $bytes = array_sum(array_map(fn($e) => (int)@filesize($e[1]), $files));
+                if (!empty($input['dry'])) {
+                    json_out(['count' => count($files), 'bytes' => $bytes, 'limit' => 0xFFFFFFFF - 1024 * 1024]);
+                }
+                zip_stream(zip_safe(in_str($input, 'name', 80), 'Hudba') . '.zip', $entries);
+            }
             if ($scope === 'playlist') {
                 $pid = own_playlist($uid, (int)($input['id'] ?? 0));
                 $st = db()->prepare('SELECT t.* FROM ' . t('playlist_tracks') . ' pt JOIN ' . t('tracks') . ' t ON t.id = pt.track_id WHERE pt.playlist_id = ? AND t.user_id = ? ORDER BY pt.position, pt.id');

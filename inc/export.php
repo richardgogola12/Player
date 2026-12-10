@@ -208,12 +208,119 @@ function user_import_data(int $uid, array $data, array $opt): array
     return $sum;
 }
 
-/** Bezpečný názov súboru/priečinka v ZIP-e. */
+/**
+ * Bezpečný názov súboru/priečinka v ZIP-e – platný vo Windows, macOS, Linuxe aj Androide:
+ * bez znakov < > : " / \ | ? * a riadiacich znakov, bez bodky/medzery na konci, nie rezervované mená (CON, NUL, COM1…).
+ */
 function zip_safe(string $s, string $fallback = 'Neznáme'): string
 {
-    $s = trim(preg_replace('~[\x00-\x1f<>:"/\\\\|?*]+~u', ' ', $s));
+    if (!mb_check_encoding($s, 'UTF-8')) {
+        $s = mb_convert_encoding($s, 'UTF-8', 'Windows-1250');
+    }
+    $s = trim(preg_replace('~[\x00-\x1f\x7f<>:"/\\\\|?*\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}\x{FEFF}]+~u', ' ', $s));
     $s = trim(preg_replace('~\s+~u', ' ', $s), ' .');
-    return mb_substr($s !== '' ? $s : $fallback, 0, 80);
+    $s = mb_substr($s !== '' ? $s : $fallback, 0, 80);
+    $s = rtrim($s, ' .');
+    if (preg_match('/^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\..*)?$/i', $s)) {
+        $s = '_' . $s;
+    }
+    return $s !== '' ? $s : $fallback;
+}
+
+/**
+ * ZIP so štruktúrou zložiek: $tree = ['lists' => [['dir' => [..], 'name' => .., 'items' => [['id' => .., 'sub' => [..]]]]], 'dirs' => [[..]]]
+ * Vráti [$entries, $rows]. Skladby: vlastné alebo zo spoločného playlistu (track_access).
+ */
+function zip_tree_entries(int $uid, array $tree): array
+{
+    $lists = array_slice(is_array($tree['lists'] ?? null) ? $tree['lists'] : [], 0, 2000);
+    // jednotné očistenie cesty + rovnaké názvy v jednom priečinku (aj po očistení, bez ohľadu na veľkosť písmen) dostanú (2), (3)…
+    $map = [];
+    $used = [];
+    $clean = function (array $segs) use (&$map, &$used): string {
+        $path = '';
+        foreach (array_slice($segs, 0, 12) as $seg) {
+            $raw = $path . "\0" . (string)$seg;
+            if (!isset($map[$raw])) {
+                $base = zip_safe((string)$seg, 'Zložka');
+                $n = $base;
+                for ($i = 2; isset($used[mb_strtolower($path . '/' . $n)]); $i++) {
+                    $n = "$base ($i)";
+                }
+                $used[mb_strtolower($path . '/' . $n)] = true;
+                $map[$raw] = ($path === '' ? '' : $path . '/') . $n;
+            }
+            $path = $map[$raw];
+        }
+        return $path;
+    };
+    $ids = [];
+    foreach ($lists as $l) {
+        foreach (array_slice((array)($l['items'] ?? []), 0, 20000) as $it) {
+            $ids[(int)($it['id'] ?? 0)] = true;
+        }
+    }
+    unset($ids[0]);
+    if (count($ids) > 20000) {
+        throw new HttpError('Príliš veľa skladieb na jeden ZIP.', 413);
+    }
+    $rows = [];
+    foreach (array_chunk(array_keys($ids), 500) as $chunk) {
+        $st = db()->prepare('SELECT * FROM ' . t('tracks') . ' WHERE id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+        $st->execute($chunk);
+        foreach ($st->fetchAll() as $r) {
+            if ((int)$r['user_id'] === $uid || track_access($uid, (int)$r['id'])) {
+                $rows[(int)$r['id']] = $r;
+            }
+        }
+    }
+    $entries = [];
+    $files = [];
+    $taken = [];
+    foreach ($lists as $l) {
+        $dir = $clean((array)($l['dir'] ?? []));
+        $n = 0;
+        $m3u = "#EXTM3U\n";
+        foreach ((array)($l['items'] ?? []) as $it) {
+            $r = $rows[(int)($it['id'] ?? 0)] ?? null;
+            if (!$r) {
+                continue;
+            }
+            $sub = $clean(array_merge((array)($l['dir'] ?? []), array_map('strval', (array)($it['sub'] ?? []))));
+            $ext = strtolower(pathinfo((string)$r['file_name'], PATHINFO_EXTENSION)) ?: 'mp3';
+            $ext = preg_match('/^[a-z0-9]{1,5}$/', $ext) ? $ext : 'mp3';
+            $files[$sub] = ($files[$sub] ?? 0) + 1;
+            $base = sprintf('%02d - %s', $files[$sub], zip_safe(($r['artist'] !== '' ? $r['artist'] . ' - ' : '') . $r['title'], 'Skladba'));
+            $name = ($sub === '' ? '' : $sub . '/') . "$base.$ext";
+            for ($i = 2; isset($taken[mb_strtolower($name)]); $i++) {
+                $name = ($sub === '' ? '' : $sub . '/') . "$base ($i).$ext";
+            }
+            $taken[mb_strtolower($name)] = true;
+            $entries[] = [$name, track_path($r), null];
+            $rel = $dir === '' ? $name : substr($name, strlen($dir) + 1);
+            $m3u .= '#EXTINF:' . (int)round((float)$r['duration']) . ',' . ($r['artist'] !== '' ? $r['artist'] . ' - ' : '') . $r['title'] . "\n" . $rel . "\n";
+            $n++;
+        }
+        if ($n) {
+            $pl = zip_safe((string)($l['name'] ?? ''), 'Playlist') . '.m3u8';
+            $entries[] = [($dir === '' ? '' : $dir . '/') . $pl, null, $m3u];
+        }
+    }
+    // prázdne zložky ostanú ako priečinky
+    $have = [];
+    foreach ($entries as [$name]) {
+        for ($d = dirname($name); $d !== '.' && $d !== ''; $d = dirname($d)) {
+            $have[$d] = true;
+        }
+    }
+    foreach (array_slice(is_array($tree['dirs'] ?? null) ? $tree['dirs'] : [], 0, 2000) as $d) {
+        $p = $clean((array)$d);
+        if ($p !== '' && !isset($have[$p])) {
+            $entries[] = [$p . '/', null, ''];
+            $have[$p] = true;
+        }
+    }
+    return [$entries, array_values(array_filter(array_map(fn($e) => $e[1] !== null ? $e : null, $entries)))];
 }
 
 /** Názvy súborov v ZIP-e pre zoznam skladieb (bez duplicít). $flat = všetko v jednom priečinku. */
