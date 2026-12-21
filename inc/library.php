@@ -287,20 +287,12 @@ function user_used_bytes(int $uid): int
 
 function user_quota_info(int $uid): array
 {
-    return ['limit' => user_quota_bytes($uid), 'used' => user_used_bytes($uid), 'perHour' => (int)setting('uploads_per_hour', '300')];
+    return ['limit' => user_quota_bytes($uid), 'used' => user_used_bytes($uid)];
 }
 
-/** Kontrola pred uložením: kvóta miesta a počet nahratí za hodinu. */
+/** Kontrola pred uložením: kvóta miesta (počet nahratí nie je obmedzený). */
 function upload_allowed(int $uid, int $size): void
 {
-    $perHour = (int)setting('uploads_per_hour', '300');
-    if ($perHour > 0) {
-        $st = db()->prepare('SELECT COUNT(*) FROM ' . t('tracks') . ' WHERE user_id = ? AND created_at > (NOW() - INTERVAL 1 HOUR)');
-        $st->execute([$uid]);
-        if ((int)$st->fetchColumn() >= $perHour) {
-            throw new HttpError('Dosiahli ste limit ' . $perHour . ' nahratých skladieb za hodinu. Skúste neskôr.', 429);
-        }
-    }
     $limit = user_quota_bytes($uid);
     if ($limit > 0 && user_used_bytes($uid) + $size > $limit) {
         throw new HttpError('Nedostatok miesta – vaša kvóta je ' . format_bytes($limit) . ' (použité ' . format_bytes(user_used_bytes($uid)) . ').', 413);

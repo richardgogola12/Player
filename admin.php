@@ -256,7 +256,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 set_setting('session_idle_days', (string)$idle);
                 set_setting('session_max_days', (string)max($max, ceil($idle)));
                 set_setting('quota_mb', (string)max(0, (float)($_POST['quota_mb'] ?? 0)));
-                set_setting('uploads_per_hour', (string)max(0, (int)($_POST['uploads_per_hour'] ?? 300)));
                 set_setting('allow_shares', !empty($_POST['allow_shares']) ? '1' : '0');
                 admin_log('security_settings', "idle=$idle d, max=$max d, quota=" . (float)($_POST['quota_mb'] ?? 0) . ' MB');
                 flash('success', 'Bezpečnostné nastavenia uložené.');
@@ -612,7 +611,6 @@ $tabs = ['dashboard' => ['bi-speedometer2', 'Prehľad'], 'users' => ['bi-people'
         <div class="col-6"><label class="small w-100">Odhlásiť po neaktivite (dní)<input class="form-control form-control-sm" type="number" step="0.5" min="0.05" max="365" name="session_idle_days" value="<?= e((string)setting('session_idle_days', '14')) ?>"></label></div>
         <div class="col-6"><label class="small w-100">Najdlhšie prihlásenie (dní)<input class="form-control form-control-sm" type="number" min="1" max="3650" name="session_max_days" value="<?= e((string)setting('session_max_days', '60')) ?>"></label></div>
         <div class="col-6"><label class="small w-100">Kvóta miesta na používateľa (MB, 0 = bez limitu)<input class="form-control form-control-sm" type="number" min="0" name="quota_mb" value="<?= e((string)setting('quota_mb', '0')) ?>"></label></div>
-        <div class="col-6"><label class="small w-100">Max. nahratí za hodinu (0 = bez limitu)<input class="form-control form-control-sm" type="number" min="0" name="uploads_per_hour" value="<?= e((string)setting('uploads_per_hour', '300')) ?>"></label></div>
         <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="allow-shares" name="allow_shares" value="1" <?= setting('allow_shares', '1') === '1' ? 'checked' : '' ?>><label class="form-check-label small" for="allow-shares">Povoliť zdieľanie skladieb a playlistov verejným odkazom</label></div></div>
         <div class="col-12"><button class="btn btn-primary btn-pill btn-sm">Uložiť</button></div>
       </form>
