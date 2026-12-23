@@ -12,7 +12,7 @@ echo json_encode([
     'short_name' => mb_substr($name, 0, 12),
     'description' => 'Osobný hudobný prehrávač',
     'lang' => 'sk',
-    'start_url' => $bp . '#library',
+    'start_url' => $bp,
     'scope' => $bp,
     'display' => 'standalone',
     'display_override' => ['window-controls-overlay', 'standalone'],

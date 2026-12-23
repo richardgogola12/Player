@@ -8433,10 +8433,7 @@
     if (pls.length) h += `<optgroup label="Konkrétny playlist">${pls.map(p => o('playlist/' + p.id, p.name)).join('')}</optgroup>`;
     return h;
   }
-  // F5 / obnovenie stránky otvorí úvodnú obrazovku; odkaz s konkrétnou stránkou (záložka, zdieľanie) sa rešpektuje.
-  function isReload() {
-    try { const n = performance.getEntriesByType('navigation')[0]; return !!n && n.type === 'reload'; } catch (e) { return false; }
-  }
+  // Každé otvorenie aplikácie (nové okno, obnovená karta, F5, PWA) začne na úvodnej obrazovke.
   function startHash() {
     let v = S.prefs.startView || 'library';
     if (v === 'last') { try { v = (localStorage.getItem('player.lastPage.' + USER.id) || '').replace(/^#/, ''); } catch (e) { v = ''; } }
@@ -8489,7 +8486,7 @@
     }
     renderSidePlaylists();
     if (S.offerPasskey && P.webauthn.supported() && !location.hash) location.hash = '#settings';
-    else if (startHash() && (!location.hash || isReload()) && location.hash !== startHash()) { history.replaceState(history.state, '', startHash()); parseHash(); }
+    else if (startHash() && location.hash !== startHash()) { history.replaceState(history.state, '', startHash()); parseHash(); }
     render();
     updateNowPlaying();
     updateNetBadge();
