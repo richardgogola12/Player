@@ -206,7 +206,7 @@ window.PlayerHelp = (function () {
 
     { id: 'settings', icon: 'bi-gear', title: 'Nastavenia a profily', html: `
       {{img:settings|Nastavenia sú rozdelené do kategórií s vyhľadávaním.}}
-      <ul><li>Kategórie: Vzhľad, Prehrávanie, Poznámky a texty, Vizualizácia, Ochrana, Klávesové skratky, Offline, Účet a bezpečnosť, Údaje…</li>
+      <ul><li>Kategórie: Vzhľad, Prehrávanie, Poznámky a texty, Vizualizácia, Ochrana, Klávesové skratky, Offline, Účet a bezpečnosť, Údaje…</li><li><b>Úvodná obrazovka</b> (Vzhľad): stránka, ktorá sa otvorí po spustení – ktorákoľvek stránka (napr. Rádiá, Podcasty, Fronta), konkrétny playlist alebo „Posledná otvorená stránka“.</li>
       <li><b>Hľadanie v nastaveniach</b> nájde voľbu podľa slova.</li>
       <li><b>Profily nastavení</b> – uložte si celé nastavenie (napr. „Doma“, „Vystúpenie“, „Auto“) a jedným klikom ho načítajte.</li>
       <li>Nastavenia sa synchronizujú medzi zariadeniami prihlásenými do účtu.</li></ul>` },

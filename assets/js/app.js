@@ -6383,7 +6383,7 @@
               <div class="col-12"><div class="small fw-semibold mt-1">Údaje v zozname skladieb</div><div class="small text-body-secondary mb-1">Pri každom údaji: skryť, skrátiť (…) na jeden riadok, alebo celé na viac riadkov.</div></div>
               ${[['title', 'Názov'], ['artist', 'Interpret'], ['album', 'Album'], ['genre', 'Žáner'], ['year', 'Rok'], ['track', 'Číslo stopy'], ['rating', 'Hodnotenie (hviezdičky)'], ['bpm', 'Tempo (BPM) a tónina']].map(([k, l]) => `<div class="col-6 col-md-4"><label class="small w-100">${l}<select class="form-select form-select-sm" data-pref="fields.${k}">${k === 'title' ? '' : '<option value="hide">Skryť</option>'}${['rating', 'bpm'].includes(k) ? '<option value="cut">Zobraziť</option>' : '<option value="cut">Skrátiť (…)</option><option value="wrap">Celé – viac riadkov</option>'}</select></label></div>`).join('')}
               <div class="col-12"><label class="small w-100">Dlhé názvy inde (menu, strom playlistov, nadpisy, prehrávač, poznámky)<select class="form-select form-select-sm" data-pref="wrapNames"><option value="off">Skrátiť (…) – jeden riadok</option><option value="all">Celé, na viac riadkov</option></select></label></div>
-              <div class="col-12"><label class="small w-100">Úvodná obrazovka<select class="form-select form-select-sm" data-pref="startView"><option value="library">Skladby</option><option value="albums">Albumy</option><option value="artists">Interpreti</option><option value="playlists">Playlisty</option><option value="favorites">Obľúbené</option><option value="recent">Nedávno hrané</option><option value="visualizer">Vizualizácia</option></select></label></div>
+              <div class="col-12"><label class="small w-100">Úvodná obrazovka<select class="form-select form-select-sm" data-pref="startView">${startViewOptions()}</select></label></div>
             </div>
             <div class="vstack gap-1 mt-3">
               <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-covers" data-pref="covers"><label class="form-check-label" for="pf-covers">Zobrazovať obaly v zoznamoch</label></div>
@@ -8419,10 +8419,32 @@
     $$('[data-st="party"]').forEach(b => { b.hidden = !pt; b.querySelector('b').textContent = pt; b.classList.toggle('on', !!PARTY.reqs.length); });
   }
 
+  // Úvodná obrazovka: všetky hlavné stránky + konkrétny playlist + „posledná otvorená“.
+  const START_PAGES = [
+    ['Knižnica', [['library', 'Skladby'], ['albums', 'Albumy'], ['artists', 'Interpreti'], ['genres', 'Žánre'], ['favorites', 'Obľúbené'], ['recent', 'Nedávno hrané'], ['playlists', 'Playlisty'], ['books', 'Audioknihy'], ['year', 'Môj rok v hudbe']]],
+    ['Počúvanie', [['radio', 'Rádiá'], ['podcasts', 'Podcasty'], ['queue', 'Fronta'], ['visualizer', 'Vizualizácia'], ['stage', 'Režim vystúpenia'], ['party', 'Párty pre hostí'], ['mix', 'Tempo a mix'], ['local', 'Zo zariadenia (bez nahrávania)'], ['offline', 'Offline']]],
+    ['Ostatné', [['notes', 'Poznámky'], ['stats', 'Štatistiky'], ['alarm', 'Budík'], ['remote', 'Diaľkové ovládanie'], ['upload', 'Nahrať'], ['help', 'Návod'], ['last', 'Posledná otvorená stránka']]],
+  ];
+  function startViewOptions() {
+    const cur = S.prefs.startView || 'library';
+    const o = (v, t) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
+    let h = START_PAGES.map(([g, items]) => `<optgroup label="${esc(g)}">${items.map(([v, t]) => o(v, t)).join('')}</optgroup>`).join('');
+    const pls = (S.playlists || []).filter(p => !p.shared);
+    if (pls.length) h += `<optgroup label="Konkrétny playlist">${pls.map(p => o('playlist/' + p.id, p.name)).join('')}</optgroup>`;
+    return h;
+  }
+  function startHash() {
+    let v = S.prefs.startView || 'library';
+    if (v === 'last') { try { v = (localStorage.getItem('player.lastPage.' + USER.id) || '').replace(/^#/, ''); } catch (e) { v = ''; } }
+    const m = /^playlist\/(\d+)$/.exec(v);
+    if (m && !(S.playlists || []).some(p => p.id === +m[1])) return '';
+    if (!v || v === 'library' || /^(settings|login)/.test(v)) return '';
+    return '#' + v;
+  }
   let searchT = null;
   $('#search').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(render, 150); });
 
-  window.addEventListener('hashchange', () => { parseHash(); closeCtx(); closeNowPlaying(true); render(); $('#view').scrollTop = 0; window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { try { if (location.hash.length > 1) localStorage.setItem('player.lastPage.' + USER.id, location.hash); } catch (e) { /* ignore */ } parseHash(); closeCtx(); closeNowPlaying(true); render(); $('#view').scrollTop = 0; window.scrollTo(0, 0); });
 
   // ------------------------------------------------------------------ štart
   const topbar = $('.topbar');
@@ -8463,7 +8485,7 @@
     }
     renderSidePlaylists();
     if (S.offerPasskey && P.webauthn.supported() && !location.hash) location.hash = '#settings';
-    else if (!location.hash && S.prefs.startView && S.prefs.startView !== 'library') { location.hash = '#' + S.prefs.startView; parseHash(); }
+    else if (!location.hash && startHash()) { location.hash = startHash(); parseHash(); }
     render();
     updateNowPlaying();
     updateNetBadge();
