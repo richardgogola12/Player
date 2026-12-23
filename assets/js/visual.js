@@ -72,7 +72,16 @@
         this.built = true;
       }
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (!this.ctx.onstatechange) {
+        // Bluetooth sa odpojil/pripojil, telefonát, systém uspal zvuk: kým hudba hrá, zvukový graf musí bežať
+        this.ctx.onstatechange = () => { if (this.ctx.state !== 'running' && this.ctx.state !== 'closed' && this.audio && !this.audio.paused) setTimeout(() => this.wake(), 250); };
+      }
       return true;
+    },
+    /** Prebudí zvukový graf (po zmene výstupu, uspatí systémom…). Bez neho by prvok audio „hral“ potichu. */
+    wake() {
+      if (!this.built || !this.ctx || this.ctx.state === 'running' || this.ctx.state === 'closed') return Promise.resolve();
+      return this.ctx.resume().catch(() => {});
     },
     semis: 0, pitchNode: null, pitchLoading: null,
     /**

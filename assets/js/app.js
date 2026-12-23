@@ -1320,7 +1320,7 @@
     if (!S.prefs.autoResume) return;
     REC.intr = Date.now(); tryResume(1200);
   });
-  audio.addEventListener('play', () => { REC.intr = 0; clearTimeout(REC.intrTimer); });
+  audio.addEventListener('play', () => { REC.intr = 0; clearTimeout(REC.intrTimer); if (Engine) Engine.wake(); });
   function tryResume(delay = 3000) {
     clearTimeout(REC.intrTimer);
     if (!REC.intr) return;
@@ -1333,7 +1333,7 @@
   const resumeSoon = () => { if (REC.intr) tryResume(300); };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeSoon(); });
   window.addEventListener('focus', resumeSoon);
-  try { if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', resumeSoon); } catch (e) { /* ignore */ }
+  try { if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => { if (Engine && !audio.paused) Engine.wake(); resumeSoon(); }); } catch (e) { /* ignore */ }
 
   /** Obnoví prehrávanie: online → načítať skladbu znova na tom istom mieste; offline → ďalšia skladba uložená v zariadení. */
   async function recover(reason) {
@@ -1465,7 +1465,8 @@
     const h = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) { /* ignore */ } };
     // pri zapnutej ochrane sa tlačidlá na slúchadlách / zamknutej obrazovke ignorujú
     const mediaBlocked = () => guardMode('media') === 'block';
-    h('play', () => audio.play()); h('pause', () => { if (!mediaBlocked()) audio.pause(); });
+    // tlačidlo Play na zamknutej obrazovke / v slúchadlách: najprv prebudiť zvukový graf (po odpojení Bluetooth býva uspatý)
+    h('play', async () => { if (Engine) await Engine.wake(); audio.play().catch(() => { setTimeout(() => audio.play().catch(() => {}), 400); }); }); h('pause', () => { if (!mediaBlocked()) audio.pause(); });
     h('previoustrack', () => { if (!mediaBlocked()) prev(true); }); h('nexttrack', () => { if (!mediaBlocked()) next(false, true); });
     h('seekbackward', (d) => { if (!mediaBlocked()) audio.currentTime = Math.max(0, audio.currentTime - (d.seekOffset || 10)); });
     h('seekforward', (d) => { if (!mediaBlocked()) audio.currentTime = Math.min(audio.duration || 0, audio.currentTime + (d.seekOffset || 10)); });
