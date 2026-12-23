@@ -44,6 +44,7 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Plynulé stíšenie (Shift+medzerník):** zastavenie s postupným stíšením (dĺžka v Nastaveniach), opätovné ťuknutie zruší
 - **A–B slučka (A):** opakovanie vybranej časti skladby (napr. na nácvik), značky na lište priebehu
 - **Tempo a výška tónu (Shift+R):** rýchlosť 0,5–2× bez zmeny výšky a transpozícia ±12 poltónov (Shift+↑/↓), výška sa môže pamätať pre každú skladbu
+- **Rádio bez výpadkov:** pri výpadku internetu, zaseknutí alebo ukončení spojenia serverom sa rádio samo znova pripojí k tej istej stanici; po pauze dlhšej ako 10 s hrá znova naživo (nie starý záznam z vyrovnávacej pamäte)
 - **Rádio – teraz hrá:** názov práve hranej piesne zo streamu (ICY) v prehrávači a zoznam „Naposledy hrali“
 - **Texty z internetu:** v okne textu tlačidlo „Nájsť na internete“ (LRCLIB, aj synchronizované), voliteľne automaticky
 - **Budík:** zobudenie hudbou (obľúbené, playlist, rádio…) v zvolené dni s postupným zosilnením a odložením; funguje, keď je aplikácia otvorená

@@ -408,7 +408,7 @@
     return S.afterThis || (S.prefs.trackEnd && S.prefs.trackEnd[t.id]) || S.prefs.afterTrack || 'next';
   }
   function next(auto = false, force = false) {
-    if (S.radio) { if (S.radio.pod) podStep(1, auto); else radioStep(1); return; }
+    if (S.radio) { if (S.radio.pod) podStep(1, auto); else if (auto) radioReconnect('ended'); else radioStep(1); return; }
     if (!S.queue.length) return;
     if (!auto && !force && locked()) { guard('skip', () => next(false, true)); return; }
     if (auto && STAGE && STAGE.on && STAGE.stopEach) { stageAuto(); return; }
@@ -990,6 +990,11 @@
     TS.waiting = true; topState();
     // výpadok siete: nečakať na strážcu (12 s) – po 4 s bez dát overiť pripojenie
     const t = current(); clearTimeout(TS.netTimer);
+    if (!t && S.radio && !S.radio.pod) {
+      const r = S.radio;
+      TS.netTimer = setTimeout(async () => { if (S.radio !== r || audio.paused || audio.readyState >= 3 || CAST.on) return; if (!(await OFF.probe())) radioReconnect('net'); }, 4000);
+      return;
+    }
     if (!t || playableOffline(t.id)) return;
     TS.netTimer = setTimeout(async () => {
       if (current() !== t || audio.paused || audio.readyState >= 3 || CAST.on) return;
@@ -1380,6 +1385,7 @@
   function onBackOnline() {
     NOTE_TRIED.clear(); loadAllNotes();
     const w = REC.waitOnline; REC.waitOnline = null; if (TS.net) { TS.net = false; topState(); }
+    if (RRC.wait && S.radio) { RRC.wait = false; RRC.tries = 0; P.toast('Internet je späť – rádio pokračuje', 'success', 2500); radioReconnect('online'); }
     if (w && current() && current().id === w.id && (audio.paused || audio.readyState < 3)) { P.toast('Internet je späť – pokračujem', 'success', 2500); playIndex(S.qi, true, w.pos); }
   }
 
@@ -3871,6 +3877,7 @@
     if (XF.on) xfadeStop();
     S.radio = r; r.now = '';
     TS.error = false;
+    clearTimeout(RRC.timer); RRC.tries = 0; RRC.ok = false; RRC.pausedAt = 0; RRC.still = 0;
     audio.src = `${BASE}radio.php?id=${r.id}&t=${Date.now()}`;
     audio.playbackRate = 1;
     ensureEq();
@@ -3892,7 +3899,7 @@
   function stopRadio() {
     if (!S.radio) return;
     S.radio = null;
-    audio.pause(); audio.removeAttribute('src'); audio.load();
+    clearTimeout(RRC.timer); audio.pause(); audio.removeAttribute('src'); audio.load();
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
     renderRadioState(); updateNowPlaying(); updateButtons(); updateProgress(); topState();
   }
@@ -3907,7 +3914,38 @@
     document.body.classList.toggle('radio-mode', !!(S.radio && !S.radio.pod));
     document.body.classList.toggle('pod-mode', !!(S.radio && S.radio.pod));
   }
-  audio.addEventListener('error', () => { if (S.radio && S.radio.pod && audio.getAttribute('src')) P.toast(`Epizódu „${S.radio.name}“ sa nepodarilo prehrať.`, 'danger', 6000); else if (S.radio && audio.getAttribute('src')) P.toast(`Rádio „${S.radio.name}“ sa nepodarilo prehrať (stanica nevysiela alebo nepodporovaný formát).`, 'danger', 6000); });
+  // ---- rádio: samo sa znova pripojí (výpadok siete, server ukončil spojenie, zaseknutie, dlhá pauza)
+  const RRC = { tries: 0, timer: null, ok: false, pausedAt: 0, lastT: -1, still: 0, wait: false };
+  function radioReconnect(why) {
+    const r = S.radio; if (!r || r.pod || CAST.on) return;
+    clearTimeout(RRC.timer);
+    if (!isOn()) { RRC.wait = true; TS.net = true; topState(); return; }
+    RRC.tries++;
+    if (RRC.tries === 1 && why !== 'resume') P.toast('Rádio sa odpojilo – pripájam znova…', 'secondary', 2500);
+    if (RRC.tries === 6) P.toast(`Rádio „${r.name}“ neodpovedá – skúšam ďalej každých 30 s.`, 'warning', 6000);
+    const delay = RRC.tries === 1 ? 300 : Math.min(30000, 1000 * Math.pow(2, RRC.tries - 1));
+    RRC.timer = setTimeout(() => {
+      if (S.radio !== r) return;
+      RRC.still = 0; RRC.lastT = -1;
+      audio.src = `${BASE}radio.php?id=${r.id}&t=${Date.now()}`;
+      audio.play().catch(() => { /* chyba príde cez 'error' */ });
+    }, delay);
+  }
+  audio.addEventListener('playing', () => { if (S.radio && !S.radio.pod) { RRC.ok = true; RRC.wait = false; if (TS.net) { TS.net = false; topState(); } } });
+  audio.addEventListener('timeupdate', () => { if (S.radio && !S.radio.pod && RRC.tries && audio.currentTime > 20) RRC.tries = 0; });
+  audio.addEventListener('pause', () => { if (S.radio && !S.radio.pod && !audio.ended) RRC.pausedAt = Date.now(); });
+  audio.addEventListener('play', () => {
+    // po dlhšej pauze by hral starý záznam z vyrovnávacej pamäte (a server medzitým spojenie zavrie) → pripojiť naživo
+    if (S.radio && !S.radio.pod && RRC.pausedAt && Date.now() - RRC.pausedAt > 10000) { RRC.pausedAt = 0; RRC.tries = 0; radioReconnect('resume'); }
+    else RRC.pausedAt = 0;
+  });
+  setInterval(() => {
+    if (!S.radio || S.radio.pod || audio.paused || CAST.on || !audio.getAttribute('src')) { RRC.still = 0; RRC.lastT = audio.currentTime; return; }
+    if (Math.abs(audio.currentTime - RRC.lastT) < 0.05) RRC.still += 3; else RRC.still = 0;
+    RRC.lastT = audio.currentTime;
+    if (RRC.still >= 15) { RRC.still = 0; radioReconnect('stall'); }
+  }, 3000);
+  audio.addEventListener('error', () => { if (S.radio && !S.radio.pod && RRC.ok && audio.getAttribute('src')) { radioReconnect('error'); return; } if (S.radio && S.radio.pod && audio.getAttribute('src')) P.toast(`Epizódu „${S.radio.name}“ sa nepodarilo prehrať.`, 'danger', 6000); else if (S.radio && audio.getAttribute('src')) P.toast(`Rádio „${S.radio.name}“ sa nepodarilo prehrať (stanica nevysiela alebo nepodporovaný formát).`, 'danger', 6000); });
   async function radioEdit(r) {
     const url = await promptDlg('Adresa streamu (http(s)://…, aj .pls / .m3u)', r ? r.url : 'https://', 'Ďalej'); if (!url || url === 'https://') return;
     const name = await promptDlg('Názov rádia – nechajte prázdne a zistí sa automaticky zo streamu', r && r.name !== r.url ? r.name : '', 'Uložiť'); if (name === null) return;
