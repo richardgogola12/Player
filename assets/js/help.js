@@ -128,7 +128,7 @@ window.PlayerHelp = (function () {
       <p>Obrazovka len s tým podstatným a veľkými tlačidlami, aby sa dala ovládať aj počas jazdy jedným ťuknutím.</p>
       <ul><li>Otvorenie: tlačidlo <i class="bi bi-car-front-fill"></i> hore v prehrávači na celú obrazovku, menu ⋯ → Režim do auta, alebo stránka Režim do auta v menu.</li>
       <li>Veľké tlačidlá: predošlá, hrať / pauza, ďalšia, tichšie, obľúbená, hlasnejšie. Potiahnutím prsta doľava / doprava prepnete skladbu (pri rádiu stanicu).</li>
-      <li>Hore sú hodiny a odkiaľ hrá hudba; obrazovka nezhasne, kým je režim otvorený.</li>
+      <li>Hore sú hodiny a odkiaľ hrá hudba, prepínač svetlého / tmavého režimu (pamätá sa zvlášť pre auto) a celej obrazovky; obrazovka nezhasne, kým je režim otvorený.</li>
       <li>Zavriete ho krížikom alebo tlačidlom Späť.</li>
       <li>Nastavenia → Prehrávanie → „Prehrávač otvárať v režime do auta“: ťuknutie na prehrávač otvorí rovno tento režim. Ako úvodnú obrazovku si môžete zvoliť aj „Režim do auta“.</li></ul>` },
     { id: 'books', icon: 'bi-book', title: 'Audioknihy, záložky a kapitoly', html: `

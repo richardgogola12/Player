@@ -6295,7 +6295,7 @@
   }
   // ------------------------------------------------------------------ profily nastavení (uložené v účte na webe)
   const PROFILE_SKIP = ['smart', 'folders', 'inFolder', 'plTree', 'plOrder', 'trackEnd', 'eqUser', 'tpTrack'];
-  const PROFILE_LS = ['player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed', 'player.noteColor', 'player.trimKbps', 'player.ctxGrp', 'player.stage.each'];
+  const PROFILE_LS = ['player.car.theme', 'player.theme', 'player.eq2', 'player.dockNote', 'player.side.w', 'player.side.closed', 'player.folders.open', 'player.plf.closed', 'player.statsDays', 'player.setTab', 'player.inote.closed', 'player.noteColor', 'player.trimKbps', 'player.ctxGrp', 'player.stage.each'];
   function profileSnapshot() {
     const prefs = JSON.parse(JSON.stringify(S.prefs));
     PROFILE_SKIP.forEach(k => delete prefs[k]);
@@ -7769,6 +7769,8 @@
       el = document.createElement('div');
       el.id = 'car'; el.className = 'car'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Režim do auta');
       el.innerHTML = `<div class="car-top"><span class="car-clock" id="car-clock"></span><span class="car-src text-truncate" id="car-src"></span>
+          <button class="car-x" data-car="theme" id="car-theme" title="Svetlý / tmavý režim" aria-label="Svetlý alebo tmavý režim"><i class="bi bi-sun"></i></button>
+          <button class="car-x" data-car="full" id="car-full" title="Celá obrazovka" aria-label="Celá obrazovka"><i class="bi bi-fullscreen"></i></button>
           <button class="car-x" data-car="close" title="Zavrieť režim do auta" aria-label="Zavrieť"><i class="bi bi-x-lg"></i></button></div>
         <div class="car-main">
           <img class="car-cover" id="car-cover" alt="">
@@ -7820,6 +7822,15 @@
   function carCmd(c) {
     switch (c) {
       case 'close': carClose(); return;
+      case 'theme': {
+        const next = carTheme() === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('player.car.theme', next); } catch (e) { /* ignore */ }
+        carRender(); return;
+      }
+      case 'full':
+        if (document.fullscreenElement) { if (document.exitFullscreen) document.exitFullscreen().catch(() => {}); }
+        else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => P.toast('Celá obrazovka nie je v tomto prehliadači dostupná.', 'secondary'));
+        return;
       case 'toggle': toggle(); break;
       case 'next': next(); break;
       case 'prev': prev(); break;
@@ -7834,9 +7845,25 @@
     }
     setTimeout(carRender, 60);
   }
+  /** Téma režimu do auta: vlastná voľba (svetlá/tmavá), inak podľa témy aplikácie. */
+  function carTheme() {
+    let v = ''; try { v = localStorage.getItem('player.car.theme') || ''; } catch (e) { /* ignore */ }
+    return v === 'light' || v === 'dark' ? v : (document.documentElement.getAttribute('data-bs-theme') === 'light' ? 'light' : 'dark');
+  }
+  function carFullUi() {
+    const b = $('#car-full'); if (!b) return;
+    b.hidden = !document.documentElement.requestFullscreen;
+    const on = !!document.fullscreenElement;
+    b.innerHTML = `<i class="bi ${on ? 'bi-fullscreen-exit' : 'bi-fullscreen'}"></i>`; b.title = on ? 'Ukončiť celú obrazovku' : 'Celá obrazovka'; b.classList.toggle('on', on);
+  }
+  document.addEventListener('fullscreenchange', carFullUi);
   function carRender() {
     if (!CAR.on) return;
     const el = $('#car'); if (!el) return;
+    const ct = carTheme(); el.dataset.ct = ct;
+    $('#car-theme', el).innerHTML = `<i class="bi ${ct === 'dark' ? 'bi-sun' : 'bi-moon-stars'}"></i>`;
+    $('#car-theme', el).title = ct === 'dark' ? 'Prepnúť na svetlý režim' : 'Prepnúť na tmavý režim';
+    carFullUi();
     const t = current();
     $('#car-title', el).textContent = $('#pb-title').textContent;
     $('#car-artist', el).textContent = $('#pb-artist').textContent;
