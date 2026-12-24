@@ -41,6 +41,7 @@ Osobný hudobný prehrávač v **PHP + Bootstrap 5** s databázou **MySQL**. Fun
 - **Spoločné playlisty:** pozvanie iných používateľov aplikácie (len počúvanie alebo aj pridávanie vlastných skladieb); člen môže playlist opustiť, jeho skladby z playlistu odídu s ním
 - **Diaľkové ovládanie z mobilu:** zariadenie s hudbou (napr. PC) povolí ovládanie, druhé zariadenie v tom istom účte ho ovláda – prehrať/pauza, ďalšia, pretáčanie, hlasitosť, fronta, pustenie skladby alebo rádia
 - **Režim vystúpenia (Shift+V):** celá obrazovka s veľkým názvom, časom a ďalšou skladbou; po skladbe zastaví a pripraví ďalšiu, Enter / medzerník ju spustí, Esc zavrie – na živé vystúpenia, divadlo, tanečné hodiny
+- **Režim do auta:** obrazovka len s podstatným – veľké tlačidlá (predošlá, hrať/pauza, ďalšia, hlasitosť, obľúbená), gestá potiahnutím, hodiny, obrazovka nezhasne; voliteľne sa prehrávač otvára rovno v ňom
 - **Plynulé stíšenie (Shift+medzerník):** zastavenie s postupným stíšením (dĺžka v Nastaveniach), opätovné ťuknutie zruší
 - **A–B slučka (A):** opakovanie vybranej časti skladby (napr. na nácvik), značky na lište priebehu
 - **Tempo a výška tónu (Shift+R):** rýchlosť 0,5–2× bez zmeny výšky a transpozícia ±12 poltónov (Shift+↑/↓), výška sa môže pamätať pre každú skladbu

@@ -45,6 +45,7 @@ page_head('Prehrávač', 'app-page');
           <a class="nav-link" href="#party" data-nav="party" title="Párty – hostia navrhujú skladby cez QR kód"><i class="bi bi-balloon-heart"></i> <span class="lbl">Párty pre hostí</span></a>
           <a class="nav-link" href="#alarm" data-nav="alarm" title="Budík – ráno pustí hudbu"><i class="bi bi-alarm"></i> <span class="lbl">Budík</span></a>
           <a class="nav-link" href="#stage" data-nav="stage" title="Režim vystúpenia – veľké ovládanie, zastaví po každej skladbe"><i class="bi bi-easel3"></i> <span class="lbl">Režim vystúpenia</span></a>
+          <a class="nav-link" href="#car" data-nav="car" title="Režim do auta – len to podstatné, veľké tlačidlá"><i class="bi bi-car-front-fill"></i> <span class="lbl">Režim do auta</span></a>
           <a class="nav-link" href="#visualizer" data-nav="visualizer" title="Vizualizácia"><i class="bi bi-soundwave"></i> <span class="lbl">Vizualizácia</span></a>
           <a class="nav-link" href="#upload" data-nav="upload" title="Nahrať hudbu"><i class="bi bi-cloud-arrow-up"></i> <span class="lbl">Nahrať hudbu</span></a>
         </nav>
@@ -191,6 +192,7 @@ page_head('Prehrávač', 'app-page');
         <li><button class="dropdown-item" data-action="ab-loop"><i class="bi bi-arrow-repeat"></i> A–B slučka (opakovať úsek) <kbd class="ms-2">A</kbd></button></li>
         <li><button class="dropdown-item" data-action="speed"><i class="bi bi-speedometer2"></i> Tempo a výška tónu</button></li>
         <li><button class="dropdown-item" data-action="stage-open"><i class="bi bi-easel3"></i> Režim vystúpenia</button></li>
+          <li><button class="dropdown-item" data-action="car-open"><i class="bi bi-car-front-fill"></i> Režim do auta</button></li>
         <li><button class="dropdown-item" data-action="mini-player"><i class="bi bi-pip"></i> Mini prehrávač v okne</button></li>
         <li><hr class="dropdown-divider"></li>
         <li><button class="dropdown-item" data-action="sleep-timer"><i class="bi bi-moon-stars"></i> Časovač vypnutia</button></li>
@@ -218,6 +220,7 @@ page_head('Prehrávač', 'app-page');
   <div class="np-inner">
     <div class="np-header">
       <button class="btn btn-icon" data-action="close-now-playing" aria-label="Zavrieť"><i class="bi bi-chevron-down fs-4"></i></button>
+      <button class="btn btn-icon np-car-btn" data-action="car-open" title="Režim do auta – veľké tlačidlá" aria-label="Režim do auta"><i class="bi bi-car-front-fill fs-5"></i></button>
       <button type="button" class="np-context-btn small text-uppercase" id="np-context" data-action="go-source" title="Prejsť na zoznam, z ktorého hrá hudba">Práve hrá</button>
       <div class="dropdown">
         <button class="btn btn-icon" data-bs-toggle="dropdown" aria-label="Možnosti"><i class="bi bi-three-dots-vertical fs-5"></i></button>
@@ -231,6 +234,7 @@ page_head('Prehrávač', 'app-page');
           <li><button class="dropdown-item" data-action="ab-loop"><i class="bi bi-arrow-repeat"></i> A–B slučka</button></li>
           <li><button class="dropdown-item" data-action="speed"><i class="bi bi-speedometer2"></i> Tempo a výška tónu</button></li>
           <li><button class="dropdown-item" data-action="stage-open"><i class="bi bi-easel3"></i> Režim vystúpenia</button></li>
+          <li><button class="dropdown-item" data-action="car-open"><i class="bi bi-car-front-fill"></i> Režim do auta</button></li>
           <li><button class="dropdown-item" data-action="mini-player"><i class="bi bi-pip"></i> Mini prehrávač v okne</button></li>
           <li><button class="dropdown-item" data-action="sleep-timer"><i class="bi bi-moon-stars"></i> Časovač vypnutia</button></li>
           <li><button class="dropdown-item" data-action="equalizer"><i class="bi bi-sliders"></i> Ekvalizér</button></li>

@@ -51,7 +51,7 @@
   // ------------------------------------------------------------------ nastavenia používateľa (synchronizujú sa so serverom)
   const PREF_DEFAULTS = {
     accent: 'violet', density: 'normal', font: 'md', covers: true, animations: true, npBlur: true, startView: 'library', albumCol: true,
-    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, notePanel: 'open', wrapNames: 'off', fields: { title: 'cut', artist: 'cut', album: 'cut', genre: 'hide', year: 'hide', track: 'hide', rating: 'cut', bpm: 'hide' }, eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
+    endAction: 'stop', lyricsAuto: true, xfade: 0, gapless: true, rg: false, resume: true, carAuto: false, skipUnsupported: true, noteAuto: true, noteNext: true, noteAhead: 20, noteOrder: 'play', noteWhere: 'lists', noteList: true, noteListF: true, noteListUp: true, notePanel: 'open', wrapNames: 'off', fields: { title: 'cut', artist: 'cut', album: 'cut', genre: 'hide', year: 'hide', track: 'hide', rating: 'cut', bpm: 'hide' }, eqPin: false, eqDockOpen: true, keys: {}, followCurrent: true, trackEnd: {}, plOrder: [], smart: [], folders: [], inFolder: {}, plTree: {}, afterTrack: 'next',
     tapWindow: 1500, fadeSec: 4, lyricsNet: false, tpTrack: {},
     alarm: { on: false, time: '07:00', days: [1, 2, 3, 4, 5], src: 'fav', vol: 0.6, ramp: 60, snooze: 10 },
     guards: { when: 'playing', stop: 'allow', skip: 'allow', seek: 'allow', tap: 'allow', media: 'allow', back: 'double', close: 'confirm' },
@@ -3595,7 +3595,7 @@
       const links = [['#local', 'bi-hdd', 'Zo zariadenia (bez nahrávania)'], ['#artists', 'bi-person-video2', 'Interpreti'], ['#genres', 'bi-tags', 'Žánre'], ['#favorites', 'bi-heart', 'Obľúbené'],
         ['#notes', 'bi-journal-richtext', 'Poznámky'], ['#visualizer', 'bi-soundwave', 'Vizualizácia'], ['#offline', 'bi-cloud-check', 'Offline'],
         ['#recent', 'bi-clock-history', 'Nedávno hrané'], ['#books', 'bi-book', 'Audioknihy'], ['#radio', 'bi-broadcast', 'Internetové rádiá'], ['#remote', 'bi-phone', 'Diaľkové ovládanie'],
-        ['#podcasts', 'bi-mic', 'Podcasty'], ['#party', 'bi-balloon-heart', 'Párty pre hostí (QR kód)'], ['#alarm', 'bi-alarm', 'Budík'], ['#stage', 'bi-easel3', 'Režim vystúpenia'],
+        ['#podcasts', 'bi-mic', 'Podcasty'], ['#party', 'bi-balloon-heart', 'Párty pre hostí (QR kód)'], ['#alarm', 'bi-alarm', 'Budík'], ['#stage', 'bi-easel3', 'Režim vystúpenia'], ['#car', 'bi-car-front-fill', 'Režim do auta'],
         ['#stats', 'bi-graph-up', 'Štatistiky'], ['#year', 'bi-calendar3', 'Môj rok v hudbe'], ['#mix', 'bi-speedometer', 'Tempo a mix'], ['#dupes', 'bi-intersect', 'Duplicity'], ['#queue', 'bi-list-ol', 'Fronta'], ['#help', 'bi-question-circle', 'Návod'], ['#settings', 'bi-gear', 'Nastavenia'], [BASE + 'cookies.php', 'bi-cookie', 'Súkromie a cookies']];
       if (USER.is_admin) links.push([BASE + 'admin.php', 'bi-shield-lock', 'Administrácia']);
       view.innerHTML = headerHtml({ title: 'Viac' }) + '<div class="list-group list-group-flush more-list">' +
@@ -6449,6 +6449,7 @@
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-rg" data-pref="rg"><label class="form-check-label" for="pf-rg">Vyrovnať hlasitosť skladieb (tiché zosilniť, hlasné stíšiť)</label></div>
             <div class="small text-body-secondary ms-4 mb-2" id="rg-info"></div>
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-resume" data-pref="resume"><label class="form-check-label" for="pf-resume">Po otvorení pokračovať tam, kde som skončil</label></div>
+            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-car" data-pref="carAuto"><label class="form-check-label" for="pf-car">Prehrávač otvárať v režime do auta (veľké tlačidlá)</label></div>
             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="pf-skip" data-pref="skipUnsupported"><label class="form-check-label" for="pf-skip">Preskakovať skladby, ktoré sa nedajú prehrať</label></div>
             <p class="small text-body-secondary mt-2 mb-0">Tlačidlo <i class="bi bi-repeat"></i> „Opakovať všetko“ má prednosť pred týmto nastavením.</p>
           </div></div>
@@ -7230,6 +7231,7 @@
 
   // ------------------------------------------------------------------ globálne akcie
   function openNowPlaying() {
+    if (S.prefs.carAuto) { carOpen(); return; }
     if ($('#now-playing').classList.contains('open')) return;
     $('#now-playing').classList.add('open'); $('#now-playing').setAttribute('aria-hidden', 'false'); document.body.classList.add('np-open');
     pushOverlay(); updateWakeLock();
@@ -7258,7 +7260,7 @@
     if (history.state && history.state.pg === 'ov') { skipPops++; history.back(); }
   }
   function openOverlays() {
-    return { modal: document.querySelector('.modal.show'), np: $('#now-playing').classList.contains('open'), ctx: ctxMenu.classList.contains('show') };
+    return { modal: document.querySelector('.modal.show'), np: $('#now-playing').classList.contains('open'), ctx: ctxMenu.classList.contains('show'), car: !!(CAR && CAR.on) };
   }
   if (!history.state || !['guard', 'ov'].includes(history.state.pg)) {
     try { history.replaceState({ pg: 'root' }, ''); history.pushState({ pg: 'guard' }, ''); } catch (e) { /* ignore */ }
@@ -7268,9 +7270,10 @@
     const st = e.state || {};
     // 1) Späť zatvorí otvorené okno
     const o = openOverlays();
-    if (o.modal || o.np || o.ctx) {
+    if (o.modal || o.np || o.ctx || o.car) {
       if (o.ctx) closeCtx();
       if (o.modal) { closingByBack = true; const inst = bootstrap.Modal.getInstance(o.modal); if (inst) inst.hide(); }
+      else if (o.car) carClose(true);
       else if (o.np) closeNowPlaying(true);
       if (st.pg === 'root') { try { history.pushState({ pg: 'guard' }, ''); } catch (err) { /* ignore */ } }
       return;
@@ -7758,6 +7761,106 @@
   }
 
   // ================================================================== režim vystúpenia
+  // ------------------------------------------------------------------ režim do auta: len to podstatné, veľké tlačidlá, gestá
+  var CAR = { on: false, lock: null, x0: 0, y0: 0, t0: 0 };
+  function carOpen() {
+    let el = $('#car');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'car'; el.className = 'car'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Režim do auta');
+      el.innerHTML = `<div class="car-top"><span class="car-clock" id="car-clock"></span><span class="car-src text-truncate" id="car-src"></span>
+          <button class="car-x" data-car="close" title="Zavrieť režim do auta" aria-label="Zavrieť"><i class="bi bi-x-lg"></i></button></div>
+        <div class="car-main">
+          <img class="car-cover" id="car-cover" alt="">
+          <div class="car-info"><div class="car-title" id="car-title"></div><div class="car-artist" id="car-artist"></div>
+            <div class="car-bar"><span id="car-bar"></span></div><div class="car-times"><span id="car-cur"></span><span id="car-left"></span></div></div>
+        </div>
+        <div class="car-btns">
+          <button class="car-btn" data-car="prev" aria-label="Predchádzajúca"><i class="bi bi-skip-start-fill"></i></button>
+          <button class="car-btn car-play" data-car="toggle" aria-label="Hrať / pauza"><i class="bi bi-play-fill"></i></button>
+          <button class="car-btn" data-car="next" aria-label="Ďalšia"><i class="bi bi-skip-end-fill"></i></button>
+        </div>
+        <div class="car-btns car-btns2">
+          <button class="car-btn car-sm" data-car="voldown" aria-label="Tichšie"><i class="bi bi-volume-down-fill"></i></button>
+          <button class="car-btn car-sm" data-car="fav" id="car-fav" aria-label="Obľúbená"><i class="bi bi-heart"></i></button>
+          <button class="car-btn car-sm" data-car="volup" aria-label="Hlasnejšie"><i class="bi bi-volume-up-fill"></i></button>
+        </div>
+        <div class="car-vol" id="car-vol"></div>
+        <div class="car-hint">Potiahnite doľava / doprava = ďalšia / predošlá</div>`;
+      document.body.appendChild(el);
+      el.addEventListener('click', (e) => { const b = e.target.closest('[data-car]'); if (b) carCmd(b.dataset.car); });
+      el.addEventListener('touchstart', (e) => { const t = e.touches[0]; CAR.x0 = t.clientX; CAR.y0 = t.clientY; CAR.t0 = Date.now(); }, { passive: true });
+      el.addEventListener('touchend', (e) => {
+        if (e.target.closest('[data-car]')) return;
+        const t = e.changedTouches[0], dx = t.clientX - CAR.x0, dy = t.clientY - CAR.y0;
+        if (Date.now() - CAR.t0 < 700 && Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) carCmd(dx < 0 ? 'next' : 'prev');
+      }, { passive: true });
+    }
+    if (CAR.on) return;
+    CAR.on = true;
+    if ($('#now-playing').classList.contains('open')) closeNowPlaying(true);
+    el.classList.add('open'); document.body.classList.add('car-open');
+    pushOverlay();
+    carWake(); carRender();
+  }
+  function carClose(fromBack) {
+    if (!CAR.on) return;
+    CAR.on = false;
+    const el = $('#car'); if (el) el.classList.remove('open');
+    document.body.classList.remove('car-open');
+    if (CAR.lock) { CAR.lock.release().catch(() => {}); CAR.lock = null; }
+    if (fromBack !== true) popOverlay();
+    if (route.name === 'car') location.hash = '#library';
+  }
+  async function carWake() {
+    if (!CAR.on || !('wakeLock' in navigator) || CAR.lock || document.hidden) return;
+    try { CAR.lock = await navigator.wakeLock.request('screen'); CAR.lock.addEventListener('release', () => { CAR.lock = null; }); } catch (e) { /* ignore */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && CAR.on) carWake(); });
+  function carCmd(c) {
+    switch (c) {
+      case 'close': carClose(); return;
+      case 'toggle': toggle(); break;
+      case 'next': next(); break;
+      case 'prev': prev(); break;
+      case 'fav': if (S.radio) { P.toast('Rádio sa nedá pridať do obľúbených.', 'secondary'); return; } toggleFav(current()); setTimeout(carRender, 400); break;
+      case 'volup': case 'voldown': {
+        const v = Math.round(Math.max(0, Math.min(1, audio.volume + (c === 'volup' ? 0.1 : -0.1))) * 100) / 100;
+        audio.volume = v; audio.muted = v === 0; [$('#volume'), $('#np-volume')].forEach(x => { if (x) x.value = v; }); saveState();
+        const box = $('#car-vol'); box.textContent = 'Hlasitosť ' + Math.round(v * 100) + ' %'; box.classList.add('show');
+        clearTimeout(CAR.volT); CAR.volT = setTimeout(() => box.classList.remove('show'), 1200);
+        return;
+      }
+    }
+    setTimeout(carRender, 60);
+  }
+  function carRender() {
+    if (!CAR.on) return;
+    const el = $('#car'); if (!el) return;
+    const t = current();
+    $('#car-title', el).textContent = $('#pb-title').textContent;
+    $('#car-artist', el).textContent = $('#pb-artist').textContent;
+    const src = $('#np-cover').getAttribute('src'); if ($('#car-cover', el).getAttribute('src') !== src) $('#car-cover', el).src = src;
+    $('#car-src', el).textContent = S.radio ? (S.radio.pod ? 'Podcast' : 'Rádio · ' + S.radio.name) : S.context ? 'Hrá z: ' + S.context : '';
+    const live = S.radio && !S.radio.pod;
+    const d = audio.duration && isFinite(audio.duration) ? audio.duration : (t && t.duration) || 0, c = audio.currentTime || 0;
+    $('#car-bar', el).style.width = (!live && d ? Math.min(100, c / d * 100) : 0) + '%';
+    $('#car-cur', el).textContent = live ? 'NAŽIVO' : fmtTime(c);
+    $('#car-left', el).textContent = live || !d ? '' : '−' + fmtTime(Math.max(0, d - c));
+    $('[data-car="toggle"]', el).innerHTML = `<i class="bi ${audio.paused ? 'bi-play-fill' : 'bi-pause-fill'}"></i>`;
+    const fav = !!(t && !S.radio && t.fav);
+    $('#car-fav', el).innerHTML = `<i class="bi ${fav ? 'bi-heart-fill' : 'bi-heart'}"></i>`; $('#car-fav', el).classList.toggle('on', fav);
+    $('#car-fav', el).disabled = !!S.radio;
+    el.dataset.st = audio.paused ? 'pause' : 'play';
+    $('#car-clock', el).textContent = new Date().toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' });
+  }
+  ['timeupdate', 'play', 'pause', 'loadedmetadata', 'emptied', 'volumechange'].forEach(ev => audio.addEventListener(ev, () => { if (CAR.on) carRender(); }));
+  setInterval(() => { if (CAR.on) carRender(); }, 5000);
+  window.addEventListener('keydown', (e) => {
+    if (!CAR.on || e.target.matches('input, textarea, select') || document.querySelector('.modal.show')) return;
+    const map = { ' ': 'toggle', ArrowRight: 'next', ArrowLeft: 'prev', ArrowUp: 'volup', ArrowDown: 'voldown', Escape: 'close' };
+    if (map[e.key]) { e.preventDefault(); e.stopImmediatePropagation(); carCmd(map[e.key]); }
+  }, true);
   var STAGE = { on: false, stopEach: true, lock: null, raf: 0 };
   function stageOpen() {
     if (!current() && S.queue.length) playIndex(Math.max(0, S.qi), false);
@@ -8385,6 +8488,13 @@
           ${q.length ? `<ol class="small mb-0">${q.slice(0, 40).map(t => `<li>${esc(t.title)} <span class="text-body-secondary">${esc(t.artist || '')} · ${fmtTime(t.duration)}</span></li>`).join('')}</ol><div class="small text-body-secondary mt-2">Spolu ${fmtLong(q.reduce((s, t) => s + (t.duration || 0), 0))}</div>`
             : '<div class="small text-body-secondary">Fronta je prázdna. Otvorte playlist a kliknite Prehrať, potom sa vráťte sem.</div>'}</div></div></div></div>`;
     },
+    car(view) {
+      viewTitle = 'Režim do auta';
+      view.innerHTML = headerHtml({ title: 'Režim do auta', sub: 'Len to podstatné a veľké tlačidlá – hrať / pauza, ďalšia, predošlá, hlasitosť, obľúbená. Potiahnutím doľava alebo doprava prepnete skladbu.' }) +
+        `<div class="text-center py-4"><button class="btn btn-primary btn-lg" data-action="car-open"><i class="bi bi-car-front-fill"></i> Otvoriť režim do auta</button>
+        <div class="small text-body-secondary mt-3">Obrazovka nezhasne, kým je režim otvorený. Zavriete ho krížikom alebo tlačidlom Späť.<br>V Nastaveniach → Prehrávanie môžete zapnúť, aby sa prehrávač otváral rovno v tomto režime.</div></div>`;
+      setTimeout(() => { if (route.name === 'car') carOpen(); }, 50);
+    },
     async help(view, arg) {
       viewTitle = 'Návod';
       view.innerHTML = '<div class="text-center py-5"><div class="spinner-border"></div></div>';
@@ -8404,6 +8514,7 @@
       case 'ab-clear': abClear(); return;
       case 'tempo-open': openTempo(); return;
       case 'stage-open': stageOpen(); return;
+      case 'car-open': carOpen(); return;
       case 'mini-player': miniOpen(); return;
       case 'alarm-test': alarmFire(false); return;
       case 'go-alarm': location.hash = '#alarm'; return;
@@ -8461,7 +8572,7 @@
   // Úvodná obrazovka: všetky hlavné stránky + konkrétny playlist + „posledná otvorená“.
   const START_PAGES = [
     ['Knižnica', [['library', 'Skladby'], ['albums', 'Albumy'], ['artists', 'Interpreti'], ['genres', 'Žánre'], ['favorites', 'Obľúbené'], ['recent', 'Nedávno hrané'], ['playlists', 'Playlisty'], ['books', 'Audioknihy'], ['year', 'Môj rok v hudbe']]],
-    ['Počúvanie', [['radio', 'Rádiá'], ['podcasts', 'Podcasty'], ['queue', 'Fronta'], ['visualizer', 'Vizualizácia'], ['stage', 'Režim vystúpenia'], ['party', 'Párty pre hostí'], ['mix', 'Tempo a mix'], ['local', 'Zo zariadenia (bez nahrávania)'], ['offline', 'Offline']]],
+    ['Počúvanie', [['radio', 'Rádiá'], ['podcasts', 'Podcasty'], ['queue', 'Fronta'], ['visualizer', 'Vizualizácia'], ['stage', 'Režim vystúpenia'], ['car', 'Režim do auta'], ['party', 'Párty pre hostí'], ['mix', 'Tempo a mix'], ['local', 'Zo zariadenia (bez nahrávania)'], ['offline', 'Offline']]],
     ['Ostatné', [['notes', 'Poznámky'], ['stats', 'Štatistiky'], ['alarm', 'Budík'], ['remote', 'Diaľkové ovládanie'], ['upload', 'Nahrať'], ['help', 'Návod'], ['last', 'Posledná otvorená stránka']]],
   ];
   function startViewOptions() {
